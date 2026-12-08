@@ -56,13 +56,13 @@ test('looking across the leg at a grazing angle sees more fabric', () => {
   assert.ok(Math.abs(grazingCoverage(0.38, 1) - 0.38) < 1e-9);
 });
 
-test('the tights sit 1.6 mm off the skin', () => {
+test('the tights sit 1.6 mm off the skin, plus whatever they span over a hollow', () => {
   const t = buildTights(body);
   let checked = 0;
   for (let i = 0; i < t.cloth.n; i += 37) {
     const v = t.bodyVertex[i];
     if (Math.abs(body.positions[v * 3]) < 1e-9) continue;          // hidden midline wall
-    const d = Math.hypot(...restOf(t, i).map((c, k) => c - body.positions[v * 3 + k]));
+    const d = Math.hypot(...restOf(t, i).map((c, k) => c - body.positions[v * 3 + k])) - t.spanned[i];
     assert.ok(Math.abs(d - 0.0016) < 0.0003, `particle ${i} is ${d} m off`);
     checked++;
   }
@@ -352,4 +352,18 @@ test('like real sheer tights, the top over the hips and the toe are knit denser 
   }
   for (const d of [10, 20, 40, 80]) assert.ok(pantyCoverage(d) < 0.97 && toeCoverage(d) < 0.98);
   assert.ok(pantyCoverage(10) < pantyCoverage(40), 'thicker tights, thicker top');
+});
+
+test('the tights stretch across hollows (between the toes, beside the Achilles) but lie flat on curves', () => {
+  const t = buildTights(body);
+  let toes = 0, ankle = 0, shin = 0;
+  for (let i = 0; i < t.n; i++) {
+    const [x, y, z] = restOf(t, i), h = t.spanned[i];
+    if (x > 0 && y < 0.03 && z > 0.12) toes = Math.max(toes, h);
+    if (x > 0 && y > 0.07 && y < 0.12 && z < -0.03) ankle = Math.max(ankle, h);
+    if (x > 0 && y > 0.3 && y < 0.4 && z > 0.03) shin = Math.max(shin, h);
+  }
+  assert.ok(toes > 0.0015, `between the toes ${(toes * 1000).toFixed(1)} mm`);
+  assert.ok(ankle > 0.001, `beside the Achilles ${(ankle * 1000).toFixed(1)} mm`);
+  assert.ok(shin < 0.0005, `on the shin ${(shin * 1000).toFixed(1)} mm`);
 });

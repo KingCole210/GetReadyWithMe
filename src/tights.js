@@ -11,6 +11,7 @@ const ATTACH_COMPLIANCE = 2e-4;        // how firmly the knit clings to skin
 const DAMPING = 8;
 const SLEEP = 0.0003;                  // metres from rest at which a released region sleeps
 const HAND_SPEED = 3.6;                // m/s: the held point chases the finger no faster than this
+const TENSION_PASSES = 60;             // fabric-tension passes when fitting the tights
 const LEAN = 0.2;                      // how far a pinch leans toward the finger as it lifts
 const GATHER = 0.35;                   // fingers gather the pinched patch to this fraction of its size
 // Ripping (when switched on): knit stretched past TEAR beyond its length breaks, the fabric on
@@ -98,6 +99,36 @@ export function buildTights(body, { thickness = 0.0016, topY = 0.99, stretchines
     if (a >= 0 && b >= 0) seams.push(a, b);
   }
 
+  // Fabric tension, as for the briefs: each particle may lift straight out from where it rests
+  // toward its neighbours' height, never below it, so the knit spans hollows (between the toes,
+  // beside the Achilles, behind the knee) and lies flat on curves. The waistband grips.
+  const spanned = new Float32Array(n);
+  {
+    const nbr = Array.from({ length: n }, () => []);
+    const link = (a, b) => { nbr[a].push(b); nbr[b].push(a); };
+    for (let e = 0; e < edges.length; e += 2) link(edges[e], edges[e + 1]);
+    for (let e = 0; e < seams.length; e += 2) link(seams[e], seams[e + 1]);
+    const fixed = new Uint8Array(n), base = Float32Array.from(rest);
+    for (let p = 0; p < n; p++) {
+      const v = bodyVertex[p], r = Math.floor(v / N) - (v >= body.legs[1].ringStart * N ? body.legs[1].ringStart : 0);
+      const L = v >= body.legs[1].ringStart * N ? 1 : 0;
+      if (r <= firstRing[L] + 1 || (Math.abs(bp[v * 3]) < 1e-9 && v % N > No)) fixed[p] = 1;
+    }
+    const next = new Float32Array(n);
+    for (let it = 0; it < TENSION_PASSES; it++) {
+      for (let p = 0; p < n; p++) {
+        if (fixed[p]) { next[p] = spanned[p]; continue; }
+        let pull = 0;
+        for (const q of nbr[p]) {
+          for (let c = 0; c < 3; c++) pull += (base[q * 3 + c] + restNormals[q * 3 + c] * spanned[q] - base[p * 3 + c]) * restNormals[p * 3 + c];
+        }
+        next[p] = Math.max(0, spanned[p] + 0.5 * (pull / nbr[p].length - spanned[p]));
+      }
+      spanned.set(next);
+    }
+    for (let p = 0; p < n; p++) for (let c = 0; c < 3; c++) rest[p * 3 + c] = base[p * 3 + c] + restNormals[p * 3 + c] * spanned[p];
+  }
+
   // Faces (closed topology) for stretch and normals.
   const faceList = [];
   for (let i = 0; i < body.indices.length; i += 3) {
@@ -121,13 +152,25 @@ export function buildTights(body, { thickness = 0.0016, topY = 0.99, stretchines
       }
     }
   });
+  const drawNormals = new Float32Array(n * 3);          // normals of the fitted surface, for drawing
+  for (let f = 0; f < faces.length; f += 3) {
+    const a = faces[f] * 3, b = faces[f + 1] * 3, c = faces[f + 2] * 3;
+    const ux = rest[b] - rest[a], uy = rest[b + 1] - rest[a + 1], uz = rest[b + 2] - rest[a + 2];
+    const vx = rest[c] - rest[a], vy = rest[c + 1] - rest[a + 1], vz = rest[c + 2] - rest[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    for (const q of [a, b, c]) { drawNormals[q] += nx; drawNormals[q + 1] += ny; drawNormals[q + 2] += nz; }
+  }
+  for (let p = 0; p < n; p++) {
+    const l = Math.hypot(drawNormals[p * 3], drawNormals[p * 3 + 1], drawNormals[p * 3 + 2]);
+    for (let c = 0; c < 3; c++) drawNormals[p * 3 + c] = l > 1e-12 ? drawNormals[p * 3 + c] / l : restNormals[p * 3 + c];
+  }
   const R = toParticle.length;
   const positions = new Float32Array(R * 3), normals = new Float32Array(R * 3), uvs = new Float32Array(R * 2), metric = new Float32Array(R * 2);
   const renderStretch = new Float32Array(R).fill(1);
   for (let rv = 0; rv < R; rv++) {
     const p = toParticle[rv];
     positions.set(rest.subarray(p * 3, p * 3 + 3), rv * 3);
-    normals.set(restNormals.subarray(p * 3, p * 3 + 3), rv * 3);
+    normals.set(drawNormals.subarray(p * 3, p * 3 + 3), rv * 3);
   }
   for (let bri = 0; bri < renderOf.length; bri++) {
     if (renderOf[bri] < 0) continue;
@@ -143,7 +186,7 @@ export function buildTights(body, { thickness = 0.0016, topY = 0.99, stretchines
 
   const x = new Float32Array(rest), active = new Uint8Array(n);
   const t = {
-    n, rest, x, active, restNormals, thickness, topY,
+    n, rest, x, active, restNormals, drawNormals, spanned, thickness, topY,
     edges: Uint32Array.from(edges), seamPairs: Uint32Array.from(seams),
     faces, restArea, facesOf, rendersOf,
     bodyVertex: Uint32Array.from(bodyVertex),
@@ -525,7 +568,7 @@ function sleep(t) {
     for (let q = t.rendersOf.start[i]; q < t.rendersOf.start[i + 1]; q++) {
       const rv = t.rendersOf.list[q];
       t.positions.set(t.rest.subarray(i * 3, i * 3 + 3), rv * 3);
-      t.normals.set(t.restNormals.subarray(i * 3, i * 3 + 3), rv * 3);
+      t.normals.set(t.drawNormals.subarray(i * 3, i * 3 + 3), rv * 3);
       t.renderStretch[rv] = 1;
     }
   }
