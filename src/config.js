@@ -1,0 +1,111 @@
+// The EDIT ME block in the page fills window.GAME; readConfig checks it against these defaults.
+import { normalizeOutfit } from './outfit.js';
+
+export const DEFAULTS = {
+  title: 'Fitting Room',
+  skinTones: ['#f1d2c0', '#e0b293', '#c48b67', '#92603e', '#5d3b27'],
+  tights: {
+    thicknesses: [10, 20, 40, 80],
+    colors: [
+      { name: 'Black', hex: '#16161a' },
+      { name: 'Nude', hex: '#c9a58c' },
+      { name: 'White', hex: '#f2f0ec' },
+      { name: 'Navy', hex: '#1d2742' },
+      { name: 'Grey', hex: '#6e6e74' },
+      { name: 'Burgundy', hex: '#5a1a26' },
+    ],
+    stretchiness: 1,
+  },
+  skirt: {
+    colors: [
+      { name: 'Navy', hex: '#1d2742' },
+      { name: 'Black', hex: '#141418' },
+      { name: 'Charcoal', hex: '#3a3b40' },
+      { name: 'Burgundy', hex: '#5a1a26' },
+      { name: 'Camel', hex: '#a8845c' },
+      { name: 'White', hex: '#efede8' },
+    ],
+    plaids: [
+      { name: 'Navy plaid', colors: ['#1c2a44', '#24402f', '#101218', '#b9a15e'], sett: [24, 16, 6, 2] },
+      { name: 'Red plaid', colors: ['#8e1f2a', '#1d1f2a', '#2e3a5a', '#d7c9a7'], sett: [28, 8, 10, 2] },
+      { name: 'Grey plaid', colors: ['#6b6e74', '#2b2d33', '#a9abb0', '#7a2630'], sett: [20, 10, 6, 2] },
+    ],
+    pleats: 16,
+    length: 0.4,
+  },
+  briefsColor: '#26262b',
+  shape: { hips: 1, thighs: 1, calves: 1, legLength: 1 },
+  wind: { strength: 1 },
+  quality: 'auto',
+  start: {
+    legwear: { style: 'Tights', denier: 20, color: '#16161a' },
+    bottom: { style: 'Pleated skirt', pattern: 'Navy plaid', color: '#1d2742' },
+    skin: { tone: '#f1d2c0' },
+  },
+};
+
+const HEX = /^#[0-9a-f]{6}$/i;
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isNum = v => typeof v === 'number' && Number.isFinite(v);
+const clampNum = (v, lo, hi, fallback) => (isNum(v) ? Math.min(hi, Math.max(lo, v)) : fallback);
+const copy = v => JSON.parse(JSON.stringify(v));
+
+// A list of colors: good entries stay, a bad entry takes the default at the same place.
+function colorList(raw, defaults, isGood, maxLength = 12) {
+  if (!Array.isArray(raw) || raw.length === 0) return copy(defaults);
+  const out = [];
+  raw.slice(0, maxLength).forEach((item, i) => {
+    if (isGood(item)) out.push(copy(item));
+    else if (i < defaults.length) out.push(copy(defaults[i]));
+  });
+  return out.length ? out : copy(defaults);
+}
+
+const goodHex = v => typeof v === 'string' && HEX.test(v);
+const goodNamed = v => isObj(v) && typeof v.name === 'string' && v.name.trim() !== '' && goodHex(v.hex);
+const goodPlaid = v => isObj(v) && typeof v.name === 'string' && v.name.trim() !== ''
+  && Array.isArray(v.colors) && v.colors.length >= 2 && v.colors.every(goodHex)
+  && Array.isArray(v.sett) && v.sett.length === v.colors.length && v.sett.every(n => isNum(n) && n > 0);
+
+export function readConfig(raw) {
+  const r = isObj(raw) ? raw : {};
+  const D = DEFAULTS;
+  const tights = isObj(r.tights) ? r.tights : {};
+  const skirt = isObj(r.skirt) ? r.skirt : {};
+  const shape = isObj(r.shape) ? r.shape : {};
+  const wind = isObj(r.wind) ? r.wind : {};
+
+  let thicknesses = Array.isArray(tights.thicknesses)
+    ? [...new Set(tights.thicknesses.filter(n => isNum(n) && n >= 5 && n <= 120).map(n => Math.round(n)))].sort((a, b) => a - b)
+    : [];
+  if (!thicknesses.length) thicknesses = copy(D.tights.thicknesses);
+
+  const config = {
+    title: typeof r.title === 'string' && r.title.trim() ? r.title.trim().slice(0, 40) : D.title,
+    skinTones: colorList(r.skinTones, D.skinTones, goodHex, 8),
+    tights: {
+      thicknesses,
+      colors: colorList(tights.colors, D.tights.colors, goodNamed),
+      stretchiness: clampNum(tights.stretchiness, 0.5, 2, D.tights.stretchiness),
+    },
+    skirt: {
+      colors: colorList(skirt.colors, D.skirt.colors, goodNamed),
+      plaids: colorList(skirt.plaids, D.skirt.plaids, goodPlaid, 8),
+      pleats: Math.round(clampNum(skirt.pleats, 10, 24, D.skirt.pleats)),
+      length: clampNum(skirt.length, 0.3, 0.5, D.skirt.length),
+    },
+    briefsColor: goodHex(r.briefsColor) ? r.briefsColor : D.briefsColor,
+    shape: {
+      hips: clampNum(shape.hips, 0.85, 1.15, D.shape.hips),
+      thighs: clampNum(shape.thighs, 0.85, 1.15, D.shape.thighs),
+      calves: clampNum(shape.calves, 0.85, 1.15, D.shape.calves),
+      legLength: clampNum(shape.legLength, 0.85, 1.15, D.shape.legLength),
+    },
+    wind: { strength: clampNum(wind.strength, 0, 2, D.wind.strength) },
+    quality: ['auto', 'low', 'high'].includes(r.quality) ? r.quality : D.quality,
+  };
+  const s = isObj(r.start) ? r.start : {};
+  const part = key => ({ ...D.start[key], ...(isObj(s[key]) ? s[key] : {}) });
+  config.start = normalizeOutfit({ legwear: part('legwear'), bottom: part('bottom'), skin: part('skin') }, config);
+  return config;
+}

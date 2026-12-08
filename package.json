@@ -1,0 +1,10 @@
+{
+  "name": "fitting-room",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "build": "node build.mjs",
+    "smoke": "node test/smoke.mjs"
+  }
+}
