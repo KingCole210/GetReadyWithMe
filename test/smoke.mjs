@@ -130,6 +130,16 @@ async function interactionChecks(browser) {
   check(reloaded && await page.evaluate(() => window.__fittingRoom.dressVisible()), 'a saved dress loads after a reload', errors.slice(-2).join(' | '));
   await page.evaluate(() => { document.querySelector('[data-tab="bottom"]').click(); document.querySelector('[data-style="Pleated skirt"]').click(); });
 
+  // Pull the tights hard: they rip.
+  const thigh3 = await project(page, await page.evaluate(() => window.__fittingRoom.thighPoint()));
+  await page.mouse.move(thigh3.x, thigh3.y);
+  await page.mouse.down();
+  for (let i = 1; i <= 20; i++) { await page.mouse.move(thigh3.x + i * 12, thigh3.y - i * 4); await page.waitForTimeout(30); }
+  await waitSim(page, 0.6);
+  await page.mouse.up();
+  await waitSim(page, 0.5);
+  check(await page.evaluate(() => window.__fittingRoom.tornFaces()) > 0, 'pulling hard rips the tights');
+
   // Turning the phone sideways keeps working.
   await page.setViewportSize({ width: 844, height: 390 });
   await page.waitForTimeout(800);

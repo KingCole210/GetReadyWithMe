@@ -23,6 +23,16 @@ The owner wants it to look real, "not Roblox", and wants to be able to edit it t
   - elastic bindings with real thickness along all three edges, and a cotton jersey texture
   - the tights sit over them
 - The lights turn with the camera, so whichever side you view her from is lit and shaded.
+- **The tights rip** (a Rips chip in the Legwear tab, on by default):
+  - Pull far enough past the knit's normal limit and the most stretched stitches break, a few
+    per frame, so the hole opens progressively.
+  - Holes get soft, rolled edges, and a piece torn right out falls away.
+  - Letting go starts ladders that run 6–18 cm along the leg as thin sheer stripes, crossing
+    threads and all.
+  - A different pair (style, thickness or colour) starts whole.
+  - Every threshold is a constant at the top of `src/tights.js`.
+- The tights are drawn like real sheer tights: a denser panty over the hips with a centre seam,
+  a reinforced toe, and a ribbed waistband.
 - **Tights** in 10/20/40/80 denier or none (bare legs), in six colours. The tights are sheer, and
   where they're stretched, seen face-on or seen edge-on, they let more or less skin show
   through. Pinch the tights and pull: the fabric lifts off the leg into a smooth tent, then
@@ -46,9 +56,9 @@ The owner wants it to look real, "not Roblox", and wants to be able to edit it t
 
 ```bash
 npm install
-npm test          # 110 unit tests (node:test), about 20 s
+npm test          # 120 unit tests (node:test), about 20 s
 npm run build     # bundles src/ into dist/index.html (one self-contained page)
-npm run smoke     # 20 browser checks; needs Chrome at /usr/bin/google-chrome
+npm run smoke     # 21 browser checks; needs Chrome at /usr/bin/google-chrome
 ```
 
 Open `dist/index.html` in a browser to play. three.js 0.180.0 loads from cdn.jsdelivr.net
@@ -134,34 +144,13 @@ breaking the page. Rebuild after editing (`npm run build`).
   - skirt lengths (Short shows her briefs, Long covers them)
   - reload persistence, including a saved dress
   - dress lift in the air
+  - pulling hard rips the tights
   - landscape keeping the cut hidden
 
   It waits on simulated time, not wall time.
 - The plan is in `docs/superpowers/plans/`. `docs/superpowers/decisions-stage-1.md` lists every
   judgement call made during the build, each with what it costs if it was wrong. Read it before
   changing tuning values.
-
-## Next up: ripping the tights (asked for, not built yet)
-
-The owner asked for the tights to "tear and break", like Filament. Only the tights should rip.
-Here is the plan worked out so far:
-
-- **Switch:** add a "Can rip" chip in the Legwear tab, saved with the outfit as
-  `legwear.rips`, on by default. When it's on, a pinch may pull past `MAX_PULL`, to about
-  1.6×.
-- **Breaking:** in `stepTights`, after `stepCloth`, check every knit constraint of the pinch
-  sub-cloth. Today the strain limit holds edges at `maxStrain` (1.5, meaning up to 2.5× rest),
-  and a hard pull reaches that limit. Set the tear threshold below it, for example at 1.2.
-  To break an edge, set `cloth.dist.comp[c]` and `cloth.dist.max[c]` to `Infinity`; the solver
-  then skips it. Keep a `t.broken` flag for each knit edge, and have `buildSim` skip broken
-  edges.
-- **Holes:** remove the faces on both sides of a broken edge, kept in a `t.torn` flag per face.
-  Render triangle `f` corresponds to face `f`, which is worth checking in a test. Compact the
-  live triangles to the front of the index buffer and use `setDrawRange`.
-- **Ladders:** after a tear, start a run up or down the leg along that column. It should remove
-  one quad-wide strip at about 10 cm/s for 3–10 cm, and stop at the waistband and the foot.
-- **New pair:** a torn pair stays torn until the legwear changes (style, thickness or colour).
-  Then reset `broken`, `torn` and any runs.
 
 ## Known rough edges / good next steps
 
