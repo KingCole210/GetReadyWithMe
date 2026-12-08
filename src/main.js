@@ -162,8 +162,6 @@ function start() {
   $('front').addEventListener('click', () => rig.setView('front'));
   $('side').addEventListener('click', () => rig.setView('side'));
 
-  if (outfit.bottom.style === 'Pleated dress') wear(outfit);
-
   // ---- pinching the fabric ----
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2(), plane = new THREE.Plane(), hitPoint = new THREE.Vector3(), camDir = new THREE.Vector3();
@@ -237,6 +235,9 @@ function start() {
     else return;
     e.preventDefault();
   });
+
+  // A saved dress is built now that everything wear() touches exists.
+  if (outfit.bottom.style === 'Pleated dress') wear(outfit);
 
   let acc = 0, last = performance.now();
   function frame(now) {

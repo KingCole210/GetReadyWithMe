@@ -115,7 +115,12 @@ async function interactionChecks(browser) {
   for (let i = 0; i < 12; i++) { await waitSim(page, 0.25); highest = Math.max(highest, await page.evaluate(() => window.__fittingRoom.hemHeight())); }
   check(highest - still > 0.08, 'air from below lifts the dress', `hem rose ${((highest - still) * 100).toFixed(0)} cm`);
   await page.click('#wind');
-  await page.evaluate(() => { document.querySelector('[data-style="Pleated skirt"]').click(); });
+
+  // A saved dress comes back after a reload.
+  await page.reload();
+  const reloaded = await page.waitForFunction(() => window.__fittingRoom && window.__fittingRoom.ready, null, { timeout: 30000 }).then(() => true, () => false);
+  check(reloaded && await page.evaluate(() => window.__fittingRoom.dressVisible()), 'a saved dress loads after a reload', errors.slice(-2).join(' | '));
+  await page.evaluate(() => { document.querySelector('[data-tab="bottom"]').click(); document.querySelector('[data-style="Pleated skirt"]').click(); });
 
   // Turning the phone sideways keeps working.
   await page.setViewportSize({ width: 844, height: 390 });
