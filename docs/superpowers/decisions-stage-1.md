@@ -51,3 +51,4 @@ Final: fixed a saved dress crashed the page on reload (wear() ran before the gra
 Final: minor (deferred): hemProfile allocates two small typed arrays every frame (tiny garbage-collector churn)
 Final: minor (deferred): feet still read a little like slippers in close-up
 Final: minor (deferred): the perf test is still named "the phone dress" though phones now use the full dress
+Lengths (user request, 09:53, "I can't see her underwear the skirt is too long"): Ruling: the skirt and the dress each come in Short, Medium and Long, chosen under Bottom → Length and remembered with the outfit; the start look is the Short skirt (0.22 m from the waistband, hem just above the crotch so her briefs show below it); Medium 0.30 m, Long 0.40 m (the old length); dress 0.46 / 0.54 / 0.62 m. Briefs stay on. Each style and length is built the first time it's worn — cost if wrong: a short pause the first time a new length is picked.

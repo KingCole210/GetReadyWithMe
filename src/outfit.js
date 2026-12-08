@@ -4,6 +4,7 @@ export const STORAGE_KEY = 'fitting-room-look-v1';
 
 export const LEGWEAR_STYLES = ['Tights', 'None'];
 export const BOTTOM_STYLES = ['Pleated skirt', 'Pleated dress', 'Underwear'];
+export const LENGTHS = ['Short', 'Medium', 'Long'];
 
 const pick = (list, value, fallback) => (list.includes(value) ? value : fallback);
 
@@ -36,6 +37,7 @@ export function normalizeOutfit(raw, config) {
       style: pick(BOTTOM_STYLES, bot.style, BOTTOM_STYLES[0]),
       pattern: pick(['solid', ...plaidNames], bot.pattern, 'solid'),
       color: pick(skirtHex, bot.color, skirtHex[0]),
+      length: pick(LENGTHS, bot.length, start.bottom && LENGTHS.includes(start.bottom.length) ? start.bottom.length : 'Medium'),
     },
     skin: { tone: pick(config.skinTones, skin.tone, config.skinTones[0]) },
   };
@@ -71,6 +73,7 @@ export function randomOutfit(config, rand = Math.random) {
       style: any(BOTTOM_STYLES),
       pattern: any(['solid', ...config.skirt.plaids.map(p => p.name)]),
       color: any(config.skirt.colors).hex,
+      length: any(LENGTHS),
     },
     skin: { tone: any(config.skinTones) },
   }, config);

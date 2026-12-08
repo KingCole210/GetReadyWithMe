@@ -97,36 +97,37 @@ function start() {
   tightsMesh.visible = outfit.legwear.style === 'Tights';
   stage.scene.add(tightsMesh);
 
-  const plaid = config.skirt.plaids.find(p => p.name === outfit.bottom.pattern);
-  const skirt = buildSkirt(body, { pleats: config.skirt.pleats, length: config.skirt.length, waistY: 1.04 + (body.cutY - 1.1) });
-  const skirtMesh = new THREE.Mesh(
-    geometry(skirt, { ao: [skirt.ao, 1] }, true),
-    makeSkirtMaterial({ plaid, color: outfit.bottom.color }),
-  );
-  skirtMesh.castShadow = skirtMesh.receiveShadow = true;
-  skirtMesh.visible = outfit.bottom.style === 'Pleated skirt';
-  stage.scene.add(skirtMesh);
-
-  // The pleated dress: a full sunray-pleated skirt below the waist, and its bodice above,
-  // built the first time it is chosen.
+  // Skirts and dresses: each style and length is built the first time it's worn, then kept.
+  // The dress also has a bodice above the waist, so it reads as a dress.
   const lift = body.cutY - 1.1;
-  let dressCloth = null, dressMesh = null, bodice = null;
-  function ensureDress() {
-    if (dressCloth) return;
-    dressCloth = buildSkirt(body, {
-      pleats: config.dress.pleats, length: config.dress.length, waistY: 1.05 + lift,
-      perPleat: 4, fullness: 1.7, rowStep: 0.028, pleatMemory: 3e-4, drape: 3e-4,
-    });
-    const mat = makeSkirtMaterial({ plaid: config.skirt.plaids.find(p => p.name === outfit.bottom.pattern), color: outfit.bottom.color });
-    dressMesh = new THREE.Mesh(geometry(dressCloth, { ao: [dressCloth.ao, 1] }, true), mat);
-    dressMesh.castShadow = dressMesh.receiveShadow = true;
-    const top = layer(body, 0.0025, 1.03 + lift, body.cutY + 0.01);
-    bodice = new THREE.Mesh(geometry(top, { ao: [new Float32Array(top.positions.length / 3).fill(1), 1] }), mat);
-    bodice.castShadow = bodice.receiveShadow = true;
-    stage.scene.add(dressMesh, bodice);
+  const look0 = { plaid: config.skirt.plaids.find(p => p.name === outfit.bottom.pattern), color: outfit.bottom.color };
+  const skirtMat = makeSkirtMaterial(look0), dressMat = makeSkirtMaterial(look0);
+  const top = layer(body, 0.0025, 1.03 + lift, body.cutY + 0.01);
+  const bodice = new THREE.Mesh(geometry(top, { ao: [new Float32Array(top.positions.length / 3).fill(1), 1] }), dressMat);
+  bodice.castShadow = bodice.receiveShadow = true;
+  bodice.visible = false;
+  stage.scene.add(bodice);
+  const garments = new Map();
+  function garment(style, length) {
+    if (style !== 'Pleated skirt' && style !== 'Pleated dress') return null;
+    const key = `${style}:${length}`;
+    if (!garments.has(key)) {
+      const dress = style === 'Pleated dress';
+      const cloth = dress
+        ? buildSkirt(body, {
+          pleats: config.dress.pleats, length: config.dress.lengths[length], waistY: 1.05 + lift,
+          perPleat: 4, fullness: 1.7, rowStep: 0.028, pleatMemory: 3e-4, drape: 3e-4,
+        })
+        : buildSkirt(body, { pleats: config.skirt.pleats, length: config.skirt.lengths[length], waistY: 1.04 + lift });
+      const mesh = new THREE.Mesh(geometry(cloth, { ao: [cloth.ao, 1] }, true), dress ? dressMat : skirtMat);
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.visible = false;
+      stage.scene.add(mesh);
+      garments.set(key, { cloth, mesh });
+    }
+    return garments.get(key);
   }
-  const wearing = () => outfit.bottom.style === 'Pleated dress'
-    ? { cloth: dressCloth, mesh: dressMesh } : { cloth: skirt, mesh: skirtMesh };
+  const wearing = () => garment(outfit.bottom.style, outfit.bottom.length) || { cloth: null, mesh: null };
 
   const rig = createRig({ cutY: body.cutY });
   const state = { wind: false, time: 0, frameMs: 0, ready: false, grab: null };
@@ -139,13 +140,11 @@ function start() {
     tightsMesh.visible = look.legwear.style === 'Tights';
     setTightsLook(tightsMat, look.legwear);
     const fabric = { plaid: config.skirt.plaids.find(p => p.name === look.bottom.pattern), color: look.bottom.color };
-    skirtMesh.visible = look.bottom.style === 'Pleated skirt';
-    setSkirtLook(skirtMesh.material, fabric);
-    if (look.bottom.style === 'Pleated dress') ensureDress();
-    if (dressMesh) {
-      dressMesh.visible = bodice.visible = look.bottom.style === 'Pleated dress';
-      setSkirtLook(dressMesh.material, fabric);
-    }
+    setSkirtLook(skirtMat, fabric);
+    setSkirtLook(dressMat, fabric);
+    const worn = garment(look.bottom.style, look.bottom.length);
+    for (const g of garments.values()) g.mesh.visible = g === worn;
+    bodice.visible = look.bottom.style === 'Pleated dress';
     skin.color.set(look.skin.tone);
     saveOutfit(storage, look);
   }
@@ -180,7 +179,7 @@ function start() {
     return raycaster;
   }
   function hitTest(x, y) {
-    const targets = [skirtMesh, dressMesh, bodice, tightsMesh, bodyMesh].filter(m => m && m.visible);
+    const targets = [...[...garments.values()].map(g => g.mesh), bodice, tightsMesh, bodyMesh].filter(m => m.visible);
     const hits = rayAt(x, y).intersectObjects(targets, false);
     if (!hits.length || hits[0].object === bodyMesh || hits[0].object === bodice) return null;
     return { garment: hits[0].object === tightsMesh ? 'tights' : 'skirt', point: hits[0].point.clone() };
@@ -204,7 +203,7 @@ function start() {
   }
   function endGrab() {
     if (state.grab === 'tights') releaseTights(tights);
-    if (state.grab === 'skirt') { releaseSkirt(skirt); if (dressCloth) releaseSkirt(dressCloth); }
+    if (state.grab === 'skirt') for (const g of garments.values()) releaseSkirt(g.cloth);
     state.grab = null;
     ring.visible = false;
     canvas.classList.remove('grabbing');
@@ -236,8 +235,8 @@ function start() {
     e.preventDefault();
   });
 
-  // A saved dress is built now that everything wear() touches exists.
-  if (outfit.bottom.style === 'Pleated dress') wear(outfit);
+  // Dress her in the saved look, now that everything wear() touches exists.
+  wear(outfit);
 
   let acc = 0, last = performance.now();
   function frame(now) {
@@ -290,10 +289,12 @@ function start() {
     outfit: () => JSON.parse(JSON.stringify(outfit)),
     grabbing: () => !!state.grab,
     tightsActive: () => !!tights.sim,
-    skirtVisible: () => skirtMesh.visible,
-    dressVisible: () => !!(dressMesh && dressMesh.visible),
+    skirtVisible: () => outfit.bottom.style === 'Pleated skirt' && !!wearing().mesh?.visible,
+    dressVisible: () => outfit.bottom.style === 'Pleated dress' && !!wearing().mesh?.visible,
     hemHeight() {
-      const c = wearing().cloth, first = (c.rows - 1) * c.columns;
+      const c = wearing().cloth;
+      if (!c) return NaN;
+      const first = (c.rows - 1) * c.columns;
       let y = 0;
       for (let j = 0; j < c.columns; j++) y += c.cloth.x[(first + j) * 3 + 1];
       return y / c.columns;

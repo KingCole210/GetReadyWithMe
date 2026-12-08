@@ -1,5 +1,5 @@
 // The wardrobe panel: tabs for Legwear, Bottom and Skin, with styles, thickness and colours.
-import { LEGWEAR_STYLES, BOTTOM_STYLES, normalizeOutfit } from './outfit.js';
+import { LEGWEAR_STYLES, BOTTOM_STYLES, LENGTHS, normalizeOutfit } from './outfit.js';
 
 const TABS = [['legwear', 'Legwear'], ['bottom', 'Bottom'], ['skin', 'Skin']];
 
@@ -64,6 +64,7 @@ export function createWardrobe(els, config, outfit, onChange) {
       const bot = look.bottom;
       for (const s of BOTTOM_STYLES) styles.push(button('opt', s, bot.style === s, () => change({ bottom: { ...bot, style: s } }), { 'data-style': s }));
       if (bot.style !== 'Underwear') {
+        for (const len of LENGTHS) extra.push(button('opt', len, bot.length === len, () => change({ bottom: { ...bot, length: len } }), { 'data-length': len }));
         for (const c of config.skirt.colors) {
           const b = button('sw', '', bot.pattern === 'solid' && bot.color === c.hex, () => change({ bottom: { ...bot, pattern: 'solid', color: c.hex } }), { 'aria-label': c.name, title: c.name });
           b.style.background = c.hex;
@@ -85,6 +86,7 @@ export function createWardrobe(els, config, outfit, onChange) {
     els.styles.replaceChildren(...styles);
     els.extra.replaceChildren(...extra);
     els.extraLabel.hidden = extra.length === 0;
+    els.extraLabel.textContent = tab === 'bottom' ? 'Length' : 'Thickness';
     els.swatches.replaceChildren(...swatches);
   }
 

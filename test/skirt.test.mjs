@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildBody, pushOutside } from '../src/body.js';
+import { readConfig } from '../src/config.js';
 import { buildSkirt, grabSkirt, moveSkirtGrab, releaseSkirt, stepSkirt, hemPerimeter, waistPerimeter, hemProfile } from '../src/skirt.js';
 
 const DT = 1 / 60;
@@ -185,4 +186,13 @@ test('the hem profile gives the hem height all the way round, and follows a lift
   const lifted = hemProfile(s, new Float32Array(16));
   assert.ok(lifted[0] > out[0] + 0.08, `right side ${out[0]} -> ${lifted[0]}`);
   assert.ok(Math.abs(lifted[8] - out[8]) < 0.01, `left side ${out[8]} -> ${lifted[8]}`);
+});
+
+test('the short skirt ends above the crotch, so her briefs show below the hem', () => {
+  const s = hung({ length: readConfig().skirt.lengths.Short });
+  const last = (s.rows - 1) * s.columns;
+  let lowest = Infinity;
+  for (let j = 0; j < s.columns; j++) lowest = Math.min(lowest, s.cloth.x[(last + j) * 3 + 1]);
+  assert.ok(lowest > body.crotchY + 0.01, `hem ${lowest.toFixed(3)} m, crotch ${body.crotchY.toFixed(3)} m`);
+  assert.ok(worstPenetration(s) < 0.002, `inside the body by ${worstPenetration(s)}`);
 });

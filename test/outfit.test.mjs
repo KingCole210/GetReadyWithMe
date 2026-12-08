@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readConfig } from '../src/config.js';
-import { normalizeOutfit, loadOutfit, saveOutfit, randomOutfit, STORAGE_KEY } from '../src/outfit.js';
+import { normalizeOutfit, loadOutfit, saveOutfit, randomOutfit, STORAGE_KEY, LENGTHS } from '../src/outfit.js';
 
 const cfg = readConfig();
 
@@ -96,4 +96,14 @@ test('the pleated dress is a bottom style', () => {
   const o = normalizeOutfit({ bottom: { style: 'Pleated dress', pattern: 'solid', color: cfg.skirt.colors[5].hex } }, cfg);
   assert.equal(o.bottom.style, 'Pleated dress');
   assert.equal(o.bottom.color, cfg.skirt.colors[5].hex);
+});
+
+test('a skirt or dress is Short, Medium or Long, and a missing or odd length falls back to the start length', () => {
+  assert.deepEqual(LENGTHS, ['Short', 'Medium', 'Long']);
+  assert.equal(cfg.start.bottom.length, 'Short');
+  assert.equal(normalizeOutfit({ bottom: { style: 'Pleated skirt', length: 'Long' } }, cfg).bottom.length, 'Long');
+  assert.equal(normalizeOutfit({ bottom: { style: 'Pleated skirt', length: 'Mega' } }, cfg).bottom.length, 'Short');
+  assert.equal(normalizeOutfit({ bottom: { style: 'Pleated dress' } }, cfg).bottom.length, 'Short');
+  const rand = mulberry32(7);
+  for (let k = 0; k < 20; k++) assert.ok(LENGTHS.includes(randomOutfit(cfg, rand).bottom.length));
 });

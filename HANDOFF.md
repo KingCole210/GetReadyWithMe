@@ -15,9 +15,13 @@ The owner wants it to look real, "not Roblox", and wants to be able to edit it t
   where they're stretched, seen face-on or seen edge-on, they let more or less skin show
   through. Pinch the tights and pull: the fabric lifts off the leg into a smooth tent, then
   springs back and goes to sleep.
-- **Pleated skirt**: a knife-pleated mini skirt, solid or in one of three plaids. Grab the hem and
-  tug it. The pleats open, then fold back.
-- **Pleated dress**: a full sunray-pleated midi dress with a bodice layer above the waist.
+- **Pleated skirt**: a knife-pleated skirt, solid or in one of three plaids, in three lengths:
+  Short (her briefs show below the hem; this is the starting look), Medium and Long. Grab the
+  hem and tug it. The pleats open, then fold back.
+- **Pleated dress**: a full sunray-pleated dress with a bodice layer above the waist, also in
+  Short, Medium and Long (Long is a midi).
+- Each style and length is built the first time it's worn, then kept, so switching back is
+  instant.
 - **Wind** is air from below, like the subway-grate scene in old movies. It comes in puffs that
   start the moment the button is pressed, and the dress billows up and out.
 - Underwear (briefs) is always on underneath. Choosing "Underwear" as the bottom just removes
@@ -30,9 +34,9 @@ The owner wants it to look real, "not Roblox", and wants to be able to edit it t
 
 ```bash
 npm install
-npm test          # 95 unit tests (node:test), about 15 s
+npm test          # 97 unit tests (node:test), about 15 s
 npm run build     # bundles src/ into dist/index.html (one self-contained page)
-npm run smoke     # 19 browser checks; needs Chrome at /usr/bin/google-chrome
+npm run smoke     # 20 browser checks; needs Chrome at /usr/bin/google-chrome
 ```
 
 Open `dist/index.html` in a browser to play. three.js 0.180.0 loads from cdn.jsdelivr.net
@@ -44,8 +48,9 @@ The `window.GAME = {...}` block at the top of `page/template.html`, marked **EDI
 the fun knobs:
 
 - title, skin tones, tights colours and thicknesses
-- skirt colours, plaids, pleat count and length
-- dress pleats and length
+- skirt colours, plaids, pleat count and its Short, Medium and Long lengths (metres from the
+  waistband down)
+- dress pleats and its Short, Medium and Long lengths
 - body shape: hips, thighs, calves, leg length
 - wind strength
 - quality
@@ -112,6 +117,7 @@ breaking the page. Rebuild after editing (`npm run build`).
   - pinch, release and sleep
   - hem tug
   - changing outfit mid-pinch
+  - skirt lengths (Short shows her briefs, Long covers them)
   - reload persistence, including a saved dress
   - dress lift in the air
   - landscape keeping the cut hidden

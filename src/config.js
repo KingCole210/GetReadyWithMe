@@ -1,5 +1,5 @@
 // The EDIT ME block in the page fills window.GAME; readConfig checks it against these defaults.
-import { normalizeOutfit } from './outfit.js';
+import { normalizeOutfit, LENGTHS } from './outfit.js';
 
 export const DEFAULTS = {
   title: 'Fitting Room',
@@ -31,16 +31,16 @@ export const DEFAULTS = {
       { name: 'Grey plaid', colors: ['#6b6e74', '#2b2d33', '#a9abb0', '#7a2630'], sett: [20, 10, 6, 2] },
     ],
     pleats: 16,
-    length: 0.4,
+    lengths: { Short: 0.22, Medium: 0.3, Long: 0.4 },
   },
-  dress: { pleats: 26, length: 0.62 },
+  dress: { pleats: 26, lengths: { Short: 0.46, Medium: 0.54, Long: 0.62 } },
   briefsColor: '#26262b',
   shape: { hips: 1, thighs: 1, calves: 1, legLength: 1 },
   wind: { strength: 1 },
   quality: 'auto',
   start: {
     legwear: { style: 'Tights', denier: 20, color: '#16161a' },
-    bottom: { style: 'Pleated skirt', pattern: 'Navy plaid', color: '#1d2742' },
+    bottom: { style: 'Pleated skirt', pattern: 'Navy plaid', color: '#1d2742', length: 'Short' },
     skin: { tone: '#f1d2c0' },
   },
 };
@@ -63,6 +63,9 @@ function colorList(raw, defaults, isGood, maxLength = 12) {
 }
 
 const goodHex = v => typeof v === 'string' && HEX.test(v);
+// Short, Medium and Long, in metres from the waistband down, each kept within the garment's range.
+const lengthSet = (raw, defaults, lo, hi) =>
+  Object.fromEntries(LENGTHS.map(k => [k, clampNum(isObj(raw) ? raw[k] : undefined, lo, hi, defaults[k])]));
 const goodNamed = v => isObj(v) && typeof v.name === 'string' && v.name.trim() !== '' && goodHex(v.hex);
 const goodPlaid = v => isObj(v) && typeof v.name === 'string' && v.name.trim() !== ''
   && Array.isArray(v.colors) && v.colors.length >= 2 && v.colors.every(goodHex)
@@ -94,11 +97,11 @@ export function readConfig(raw) {
       colors: colorList(skirt.colors, D.skirt.colors, goodNamed),
       plaids: colorList(skirt.plaids, D.skirt.plaids, goodPlaid, 8),
       pleats: Math.round(clampNum(skirt.pleats, 10, 24, D.skirt.pleats)),
-      length: clampNum(skirt.length, 0.3, 0.5, D.skirt.length),
+      lengths: lengthSet(skirt.lengths, D.skirt.lengths, 0.2, 0.5),
     },
     dress: {
       pleats: Math.round(clampNum(dress.pleats, 16, 36, D.dress.pleats)),
-      length: clampNum(dress.length, 0.45, 0.75, D.dress.length),
+      lengths: lengthSet(dress.lengths, D.dress.lengths, 0.4, 0.75),
     },
     briefsColor: goodHex(r.briefsColor) ? r.briefsColor : D.briefsColor,
     shape: {

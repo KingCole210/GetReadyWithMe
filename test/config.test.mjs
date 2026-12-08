@@ -22,10 +22,10 @@ test('pleats clamp to whole numbers from 10 to 24', () => {
   assert.equal(readConfig({ skirt: { pleats: 17.6 } }).skirt.pleats, 18);
 });
 
-test('skirt length clamps to 0.30-0.50', () => {
-  assert.equal(readConfig({ skirt: { length: 0.1 } }).skirt.length, 0.3);
-  assert.equal(readConfig({ skirt: { length: 0.9 } }).skirt.length, 0.5);
-  assert.equal(readConfig({ skirt: { length: 0.42 } }).skirt.length, 0.42);
+test('the skirt comes in Short, Medium and Long, each clamped to 0.20-0.50 m', () => {
+  assert.deepEqual(readConfig().skirt.lengths, { Short: 0.22, Medium: 0.3, Long: 0.4 });
+  assert.deepEqual(readConfig({ skirt: { lengths: { Short: 0.1, Long: 0.9 } } }).skirt.lengths, { Short: 0.2, Medium: 0.3, Long: 0.5 });
+  assert.deepEqual(readConfig({ skirt: { lengths: { Medium: 'x' } } }).skirt.lengths, { Short: 0.22, Medium: 0.3, Long: 0.4 });
 });
 
 test('stretchiness clamps to 0.5-2', () => {
@@ -62,9 +62,9 @@ test('a partial start outfit keeps the defaults for the parts it leaves out', ()
   assert.deepEqual(c.start.legwear, DEFAULTS.start.legwear);
 });
 
-test('the dress has its own pleats (16-36) and length (0.45-0.75 m)', () => {
-  assert.deepEqual(readConfig().dress, { pleats: 26, length: 0.62 });
-  const c = readConfig({ dress: { pleats: 99, length: 0.2 } });
+test('the dress has its own pleats (16-36) and Short, Medium and Long lengths (0.40-0.75 m)', () => {
+  assert.deepEqual(readConfig().dress, { pleats: 26, lengths: { Short: 0.46, Medium: 0.54, Long: 0.62 } });
+  const c = readConfig({ dress: { pleats: 99, lengths: { Short: 0.2, Long: 2 } } });
   assert.equal(c.dress.pleats, 36);
-  assert.equal(c.dress.length, 0.45);
+  assert.deepEqual(c.dress.lengths, { Short: 0.4, Medium: 0.54, Long: 0.75 });
 });
