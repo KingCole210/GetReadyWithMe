@@ -331,3 +331,100 @@ export function buildBody(shape = {}, { segments = 64, ringStep = 0.01 } = {}) {
     },
   };
 }
+
+// ---- Collision: keep a point outside the legs and hips (between the ankles and the cut) ----
+
+const collisionCache = new WeakMap();
+
+function collisionData(body) {
+  let data = collisionCache.get(body);
+  if (data) return data;
+  const N = body.segments, H = body.horizontalRings;
+  data = body.rings.map(ring => {
+    const cx = new Float64Array(H), cz = new Float64Array(H), rad = new Float64Array(H);
+    for (let r = 0; r < H; r++) {
+      let sx = 0, sz = 0;
+      for (let k = 0; k < N; k++) { sx += ring.poly[(r * N + k) * 2]; sz += ring.poly[(r * N + k) * 2 + 1]; }
+      cx[r] = sx / N; cz[r] = sz / N;
+      let m = 0;
+      for (let k = 0; k < N; k++) {
+        m = Math.max(m, Math.hypot(ring.poly[(r * N + k) * 2] - cx[r], ring.poly[(r * N + k) * 2 + 1] - cz[r]));
+      }
+      rad[r] = m;
+    }
+    // Winding of a leg ring well below the crotch decides which side is outward.
+    const r0 = H - 5;
+    let area = 0;
+    for (let k = 0; k < N; k++) {
+      const a = (r0 * N + k) * 2, b = (r0 * N + ((k + 1) % N)) * 2;
+      area += ring.poly[a] * ring.poly[b + 1] - ring.poly[b] * ring.poly[a + 1];
+    }
+    return { ring, cx, cz, rad, cw: area < 0 };
+  });
+  data.scratch = new Float64Array(N * 2);
+  collisionCache.set(body, data);
+  return data;
+}
+
+function pushOutOfLeg(body, leg, side, scratch, p, margin) {
+  const N = body.segments, H = body.horizontalRings;
+  const f = (body.cutY - p[1]) / body.ringStep;
+  const i = clamp(Math.floor(f), 0, H - 2), t = clamp(f - i, 0, 1);
+  const cx = lerp(leg.cx[i], leg.cx[i + 1], t), cz = lerp(leg.cz[i], leg.cz[i + 1], t);
+  const reach = Math.max(leg.rad[i], leg.rad[i + 1]) + margin;
+  const dx0 = p[0] - cx, dz0 = p[2] - cz;
+  if (dx0 * dx0 + dz0 * dz0 > reach * reach) return false;
+
+  const A = leg.ring.poly, X = scratch;
+  for (let k = 0; k < N; k++) {
+    const a = (i * N + k) * 2, b = ((i + 1) * N + k) * 2;
+    X[k * 2] = A[a] + (A[b] - A[a]) * t;
+    X[k * 2 + 1] = A[a + 1] + (A[b + 1] - A[a + 1]) * t;
+  }
+  const px = Math.abs(p[0]) < 1e-6 ? side * 1e-6 : p[0], pz = p[2];
+  const walls = leg.ring.pelvis[i] && leg.ring.pelvis[i + 1];
+
+  let inside = false, best = Infinity, bx = 0, bz = 0, enx = 0, enz = 0;
+  for (let k = 0, j = N - 1; k < N; j = k++) {
+    const xi = X[k * 2], zi = X[k * 2 + 1], xj = X[j * 2], zj = X[j * 2 + 1];
+    if ((zi > pz) !== (zj > pz) && px < ((xj - xi) * (pz - zi)) / (zj - zi) + xi) inside = !inside;
+    if (walls && Math.abs(xi) < 1e-7 && Math.abs(xj) < 1e-7) continue;   // hidden midline wall
+    const ex = xi - xj, ez = zi - zj, len2 = ex * ex + ez * ez || 1e-12;
+    const u = clamp(((px - xj) * ex + (pz - zj) * ez) / len2, 0, 1);
+    const qx = xj + ex * u, qz = zj + ez * u, d2 = (px - qx) ** 2 + (pz - qz) ** 2;
+    if (d2 < best) {
+      best = d2; bx = qx; bz = qz;
+      const len = Math.sqrt(len2);
+      // edge j -> k runs along the ring order; outward normal depends on winding
+      if (leg.cw) { enx = -ez / len; enz = ex / len; } else { enx = ez / len; enz = -ex / len; }
+    }
+  }
+  const d = Math.sqrt(best);
+  if (!inside && d >= margin) return false;
+  let nx, nz;
+  if (d > 1e-9) {
+    nx = (inside ? bx - px : px - bx) / d;
+    nz = (inside ? bz - pz : pz - bz) / d;
+  } else { nx = enx; nz = enz; }
+  p[0] = bx + nx * margin;
+  p[2] = bz + nz * margin;
+  return true;
+}
+
+const tmpP = new Float64Array(3);
+
+export function pushOutside(body, x, i, margin) {
+  const y = x[i * 3 + 1];
+  if (y < body.landmarks.ankle || y > body.cutY) return false;
+  const data = collisionData(body);
+  tmpP[0] = x[i * 3]; tmpP[1] = y; tmpP[2] = x[i * 3 + 2];
+  let moved = false;
+  for (let pass = 0; pass < 2; pass++) {
+    const a = pushOutOfLeg(body, data[0], 1, data.scratch, tmpP, margin);
+    const b = pushOutOfLeg(body, data[1], -1, data.scratch, tmpP, margin);
+    if (!a && !b) break;
+    moved = true;
+  }
+  if (moved) { x[i * 3] = tmpP[0]; x[i * 3 + 2] = tmpP[2]; }
+  return moved;
+}
