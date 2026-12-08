@@ -122,16 +122,18 @@ test('the hips setting widens the hips', () => {
   assert.ok(Math.abs(w - 0.396) <= 0.396 * 0.05, `hip width ${w}`);
 });
 
-test('metric texture coordinates measure distance round each ring in metres', () => {
+test('metric texture coordinates measure metres round each ring and meet without a jump at the seam', () => {
   const N1 = N + 1, m = body.render.metric, p = body.render.positions;
   const r = body.legs[0].ringStart + 40;            // a thigh ring
-  let perim = 0;
+  const around = [0];
   for (let k = 0; k < N; k++) {
     const a = (r * N1 + k) * 3, b = (r * N1 + k + 1) * 3;
-    perim += Math.hypot(p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]);
+    around.push(around[k] + Math.hypot(p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]));
   }
+  const perim = around[N];
+  // distance to the seam either way round, so both sides of the seam read 0
   assert.equal(m[(r * N1) * 2], 0);
-  for (let k = 1; k <= N; k++) assert.ok(m[(r * N1 + k) * 2] > m[(r * N1 + k - 1) * 2]);
-  assert.ok(Math.abs(m[(r * N1 + N) * 2] - perim) < perim * 0.01);
+  assert.ok(Math.abs(m[(r * N1 + N) * 2]) < 1e-6);
+  for (let k = 0; k <= N; k++) assert.ok(Math.abs(m[(r * N1 + k) * 2] - Math.min(around[k], perim - around[k])) < perim * 0.01);
   assert.equal(m[(r * N1 + 5) * 2 + 1], body.render.uvs[(r * N1 + 5) * 2 + 1]);
 });

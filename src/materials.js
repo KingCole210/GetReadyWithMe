@@ -120,6 +120,41 @@ export function plaidTexture(plaid) {
 
 const lighten = (hex, k) => new THREE.Color(hex).lerp(new THREE.Color('#ffffff'), k);
 
+// Shade under the skirt: anything inside the hem and below the waistband loses most of its
+// light, fading in over the last few centimetres below the hem. One set of uniforms shared by
+// the skin, briefs and tights, updated every frame from the hem's height all the way round.
+export const underSkirt = {
+  uHem: { value: new Float32Array(16) },
+  uSkirtCz: { value: 0 },
+  uSkirtTop: { value: 0 },
+  uSkirtOn: { value: 0 },
+};
+const UNDER_SKIRT = `
+uniform float uHem[16];
+uniform float uSkirtCz;
+uniform float uSkirtTop;
+uniform float uSkirtOn;
+varying vec3 vWorld;
+float underSkirt(vec3 p) {
+  if (uSkirtOn < 0.5) return 1.0;
+  float a = mod(atan(p.z - uSkirtCz, p.x) / 6.2831853 * 16.0 + 16.0, 16.0);
+  int i0 = int(floor(a)) % 16, i1 = (i0 + 1) % 16;
+  float hem = mix(uHem[i0], uHem[i1], fract(a));
+  float inside = smoothstep(hem - 0.09, hem + 0.05, p.y) * (1.0 - smoothstep(uSkirtTop - 0.01, uSkirtTop + 0.01, p.y));
+  return mix(1.0, 0.36, inside);
+}`;
+function shadeUnderSkirt(shader, { varying = true } = {}) {
+  Object.assign(shader.uniforms, underSkirt);
+  if (varying) {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorld;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+  }
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>' + UNDER_SKIRT)
+    .replace('#include <opaque_fragment>', 'outgoingLight *= underSkirt(vWorld);\n#include <opaque_fragment>');
+}
+
 export function makeSkinMaterial(tone) {
   const tex = skinTextures();
   const m = new THREE.MeshPhysicalMaterial({
@@ -138,6 +173,7 @@ export function makeSkinMaterial(tone) {
         reflectedLight.directDiffuse += directLight.color * BRDF_Lambert( material.diffuseColor ) * ( vec3( dotNL ) + ( wrapNL - dotNL ) * uScatter );`,
       ),
     );
+    shadeUnderSkirt(shader);
   };
   return m;
 }
@@ -150,11 +186,9 @@ export function makeBriefsMaterial(color, { crotchY, top }) {
   m.onBeforeCompile = shader => {
     shader.uniforms.uCrotch = { value: crotchY };
     shader.uniforms.uTop = { value: top };
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorld;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shadeUnderSkirt(shader);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWorld;\nuniform float uCrotch;\nuniform float uTop;')
+      .replace('#include <common>', '#include <common>\nuniform float uCrotch;\nuniform float uTop;')
       .replace('#include <map_fragment>', `#include <map_fragment>
         float ax = abs(vWorld.x);
         float front = smoothstep(-0.03, 0.03, vWorld.z);
@@ -175,10 +209,10 @@ export function makeTightsMaterial({ color, denier, top }) {
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, m.userData.uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float stretch;\nattribute vec2 metric;\nvarying float vStretch;\nvarying vec2 vMetric;\nvarying vec3 vWorld;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvStretch = stretch;\nvMetric = metric;\nvWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <common>', '#include <common>\nattribute float stretch;\nattribute vec2 metric;\nvarying float vStretch;\nvarying vec2 vMetric;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvStretch = stretch;\nvMetric = metric;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uCoverage;\nuniform float uTop;\nvarying float vStretch;\nvarying vec2 vMetric;\nvarying vec3 vWorld;')
+      .replace('#include <common>', '#include <common>\nuniform float uCoverage;\nuniform float uTop;\nvarying float vStretch;\nvarying vec2 vMetric;')
       .replace('#include <opaque_fragment>', `
         float cover = uCoverage / max(1.0, vStretch);
         cover = mix(cover, 0.95, smoothstep(uTop - 0.032, uTop - 0.02, vWorld.y));     // knitted waistband
@@ -190,6 +224,7 @@ export function makeTightsMaterial({ color, denier, top }) {
         seen *= mix(1.0, 0.8 + 0.4 * loops, (1.0 - smoothstep(0.3, 0.8, fw)) * (1.0 - cover));
         diffuseColor.a = clamp(seen, 0.0, 1.0);
         #include <opaque_fragment>`);
+    shadeUnderSkirt(shader);
   };
   return m;
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildBody, pushOutside } from '../src/body.js';
-import { buildSkirt, grabSkirt, moveSkirtGrab, releaseSkirt, stepSkirt, hemPerimeter, waistPerimeter } from '../src/skirt.js';
+import { buildSkirt, grabSkirt, moveSkirtGrab, releaseSkirt, stepSkirt, hemPerimeter, waistPerimeter, hemProfile } from '../src/skirt.js';
 
 const DT = 1 / 60;
 const body = buildBody({}, { segments: 64, ringStep: 0.01 });
@@ -164,8 +164,25 @@ test('render arrays follow the simulation and fold shading darkens inner folds',
   const s = hung();
   for (let rv = 0; rv < s.toParticle.length; rv += 17) {
     const p = s.toParticle[rv];
-    for (let k = 0; k < 3; k++) assert.equal(s.positions[rv * 3 + k], s.cloth.x[p * 3 + k]);
+    for (let k = 0; k < 3; k++) assert.equal(s.positions[rv * 3 + k], Math.fround(s.cloth.x[p * 3 + k]));   // GPU copy is single precision
   }
   const min = Math.min(...s.ao), max = Math.max(...s.ao);
   assert.ok(min < 0.9 && max <= 1 && min >= 0.4, `ao ${min}..${max}`);
+});
+
+test('the hem profile gives the hem height all the way round, and follows a lifted side', () => {
+  const s = hung();
+  const out = hemProfile(s, new Float32Array(16));
+  const last = (s.rows - 1) * s.columns;
+  let mean = 0;
+  for (let j = 0; j < s.columns; j++) mean += s.cloth.x[(last + j) * 3 + 1] / s.columns;
+  for (const h of out) assert.ok(Math.abs(h - mean) < 0.03, `hem ${h} vs ${mean}`);
+  // lift the hem on her right side (+x) by 10 cm
+  for (let j = 0; j < s.columns; j++) {
+    const p = (last + j) * 3;
+    if (s.cloth.x[p] > 0.05) s.cloth.x[p + 1] += 0.1;
+  }
+  const lifted = hemProfile(s, new Float32Array(16));
+  assert.ok(lifted[0] > out[0] + 0.08, `right side ${out[0]} -> ${lifted[0]}`);
+  assert.ok(Math.abs(lifted[8] - out[8]) < 0.01, `left side ${out[8]} -> ${lifted[8]}`);
 });

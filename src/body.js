@@ -43,12 +43,12 @@ const PELVIS = [
 // Foot sections along the path from the ankle (metres along it): outer, inner, top, bottom.
 const FOOT = [
   [0.000, 0.033, 0.034, 0.036, 0.034],
-  [0.030, 0.034, 0.035, 0.040, 0.046],
-  [0.060, 0.036, 0.036, 0.042, 0.045],
-  [0.085, 0.038, 0.038, 0.040, 0.033],
-  [0.130, 0.040, 0.041, 0.032, 0.028],
-  [0.165, 0.044, 0.047, 0.025, 0.024],
-  [0.184, 0.041, 0.046, 0.021, 0.020],
+  [0.030, 0.032, 0.033, 0.041, 0.046],
+  [0.060, 0.032, 0.033, 0.044, 0.044],
+  [0.085, 0.033, 0.035, 0.042, 0.032],
+  [0.130, 0.035, 0.038, 0.035, 0.026],
+  [0.165, 0.037, 0.042, 0.029, 0.022],
+  [0.184, 0.033, 0.040, 0.026, 0.019],
 ];
 const FOOT_BEND = 0.05, TOE_TIP = [0, -0.057, 0.185], TOE_OUT = 0.1, TIP_ROUND = 0.02;
 
@@ -272,19 +272,21 @@ export function buildBody(shape = {}, { segments = 64, ringStep = 0.01 } = {}) {
       cx /= N; cy /= N; cz /= N;
       if (r > 0) dist += Math.hypot(cx - pcx, cy - pcy, cz - pcz);
       pcx = cx; pcy = cy; pcz = cz;
-      let around = 0;
+      const around = new Float64Array(N + 1);
+      for (let k = 1; k <= N; k++) {
+        const src = g * N + (k % N), q = (g * N + k - 1) * 3;
+        around[k] = around[k - 1] + Math.hypot(pos[src * 3] - pos[q], pos[src * 3 + 1] - pos[q + 1], pos[src * 3 + 2] - pos[q + 2]);
+      }
       for (let k = 0; k <= N; k++) {
         const src = g * N + (k % N), dst = g * N1 + k;
-        if (k > 0) {
-          const q = (g * N + k - 1) * 3;
-          around += Math.hypot(pos[src * 3] - pos[q], pos[src * 3 + 1] - pos[q + 1], pos[src * 3 + 2] - pos[q + 2]);
-        }
         toRender[dst] = src;
         rPos.set(pos.subarray(src * 3, src * 3 + 3), dst * 3);
         rNrm.set(nrm.subarray(src * 3, src * 3 + 3), dst * 3);
         rUv[dst * 2] = leg === 0 ? k / N : 1 - k / N;
         rUv[dst * 2 + 1] = dist;
-        rMetric[dst * 2] = around;          // metres round the ring, for fine skin and knit detail
+        // Metres round the ring for fine skin and knit detail, counted to the seam whichever way
+        // is shorter: both sides of the seam read 0, so the detail meets without a visible line.
+        rMetric[dst * 2] = Math.min(around[k], around[N] - around[k]);
         rMetric[dst * 2 + 1] = dist;
       }
     }

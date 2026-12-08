@@ -6,9 +6,9 @@ export function createCloth(rest, invMass) {
   return {
     n,
     rest: new Float32Array(rest),
-    x: new Float32Array(rest),
-    prev: new Float32Array(rest),
-    v: new Float32Array(rest.length),
+    x: new Float64Array(rest),
+    prev: new Float64Array(rest),
+    v: new Float64Array(rest.length),
     w: invMass ? new Float32Array(invMass) : new Float32Array(n).fill(1),
     active: new Uint8Array(n).fill(1),
     build: { a: [], b: [], len: [], comp: [], max: [] },
@@ -140,45 +140,57 @@ export function stepCloth(cloth, dt, opts = {}) {
   const gx = gravity[0] * h, gy = gravity[1] * h, gz = gravity[2] * h;
 
   // Inverse masses for strain limiting: the core of a grab holds firm.
-  const slW = cloth.slW;
-  for (let i = 0; i < n; i++) slW[i] = active[i] ? w[i] : 0;
+  const slW = cloth.slW, we = cloth.we || (cloth.we = new Float32Array(n));
+  for (let i = 0; i < n; i++) we[i] = slW[i] = active[i] ? w[i] : 0;
   if (g && g.compliance === 0) for (let k = 0; k < g.idx.length; k++) if (g.wt[k] >= 0.99) slW[g.idx[k]] = 0;
+
+  // Masses and compliances don't change within a frame, so each constraint's XPBD
+  // denominator is worked out once here instead of once per substep.
+  const { a, b, len, comp, max } = dist;
+  const m = a.length;
+  const den = cloth.den && cloth.den.length === m ? cloth.den : (cloth.den = new Float32Array(m));
+  for (let c = 0; c < m; c++) {
+    const ws = we[a[c]] + we[b[c]];
+    den[c] = ws === 0 ? 0 : 1 / (ws + comp[c] / h2);
+  }
+  const af = cloth.af && cloth.af.length === attachIdx.length ? cloth.af : (cloth.af = new Float32Array(attachIdx.length));
+  for (let k = 0; k < attachIdx.length; k++) {
+    const wi = we[attachIdx[k]];
+    af[k] = wi === 0 ? 0 : wi / (wi + attachComp[k] / h2);
+  }
 
   for (let s = 0; s < substeps; s++) {
     if (force) force(cloth, h);
     for (let i = 0; i < n; i++) {
       const p = i * 3;
-      if (!active[i] || w[i] === 0) { v[p] = v[p + 1] = v[p + 2] = 0; continue; }
+      if (we[i] === 0) { v[p] = v[p + 1] = v[p + 2] = 0; continue; }
       let vx = v[p] + gx, vy = v[p + 1] + gy, vz = v[p + 2] + gz;
-      const sp = Math.hypot(vx, vy, vz);
-      if (sp > vmax) { const k = vmax / sp; vx *= k; vy *= k; vz *= k; }
+      const sp2 = vx * vx + vy * vy + vz * vz;
+      if (sp2 > vmax * vmax) { const k = vmax / Math.sqrt(sp2); vx *= k; vy *= k; vz *= k; }
       prev[p] = x[p]; prev[p + 1] = x[p + 1]; prev[p + 2] = x[p + 2];
       x[p] += vx * h; x[p + 1] += vy * h; x[p + 2] += vz * h;
     }
 
     // Distance constraints, always in the same order: alternating sweeps ping-pong between
     // two unconverged states and turn the difference into jitter.
-    const { a, b, len, comp, max } = dist;
-    const m = a.length;
     for (let c = 0; c < m; c++) {
-      const i = a[c], j = b[c];
-      const wi = active[i] ? w[i] : 0, wj = active[j] ? w[j] : 0;
-      if (wi + wj === 0) continue;
+      const d = den[c];
+      if (d === 0) continue;
+      const i = a[c], j = b[c], wi = we[i], wj = we[j];
       const pi = i * 3, pj = j * 3;
       const dx = x[pj] - x[pi], dy = x[pj + 1] - x[pi + 1], dz = x[pj + 2] - x[pi + 2];
       const l = Math.sqrt(dx * dx + dy * dy + dz * dz);
       if (l < 1e-12) continue;
-      const dl = -(l - len[c]) / (wi + wj + comp[c] / h2) / l;
+      const dl = -(l - len[c]) * d / l;
       x[pi] -= wi * dl * dx; x[pi + 1] -= wi * dl * dy; x[pi + 2] -= wi * dl * dz;
       x[pj] += wj * dl * dx; x[pj + 1] += wj * dl * dy; x[pj + 2] += wj * dl * dz;
     }
 
     // Zero-length springs back to the rest pose.
     for (let k = 0; k < attachIdx.length; k++) {
-      const i = attachIdx[k];
-      if (!active[i] || w[i] === 0) continue;
-      const p = i * 3;
-      const f = w[i] / (w[i] + attachComp[k] / h2);
+      const f = af[k];
+      if (f === 0) continue;
+      const p = attachIdx[k] * 3;
       x[p] -= (x[p] - rest[p]) * f; x[p + 1] -= (x[p + 1] - rest[p + 1]) * f; x[p + 2] -= (x[p + 2] - rest[p + 2]) * f;
     }
 
@@ -230,7 +242,7 @@ export function stepCloth(cloth, dt, opts = {}) {
     const inv = 1 / h;
     for (let i = 0; i < n; i++) {
       const p = i * 3;
-      if (!active[i] || w[i] === 0) continue;
+      if (we[i] === 0) continue;
       v[p] = (x[p] - prev[p]) * inv * keep; v[p + 1] = (x[p + 1] - prev[p + 1]) * inv * keep; v[p + 2] = (x[p + 2] - prev[p + 2]) * inv * keep;
     }
   }

@@ -124,12 +124,14 @@ test('a 6 cm pull stretches the fabric near the pinch and nowhere far away', () 
   const t = buildTights(body);
   const from = outerThigh(t);
   pull(t, from, [1, 0, 0], 0.06);
-  const i = nearest(t, from);
-  assert.ok(t.stretch[i] > 1.2, `stretch at the pinch ${t.stretch[i]}`);
+  // the fingers gather the fabric they hold, so the stretch is in the tent round them
+  let near = 0;
   for (let j = 0; j < t.cloth.n; j++) {
     const d = Math.hypot(...restOf(t, j).map((v, k) => v - from[k]));
+    if (d < 0.03) near = Math.max(near, t.stretch[j]);
     if (d > 0.2) assert.ok(Math.abs(t.stretch[j] - 1) <= 0.01, `stretch ${t.stretch[j]} at ${d.toFixed(2)} m`);
   }
+  assert.ok(near > 1.2, `stretch round the pinch ${near}`);
 });
 
 test('after release the tights spring back and go to sleep', () => {
@@ -163,4 +165,49 @@ test('tights carry the body metric texture coordinates for the knit', () => {
   const t = buildTights(body);
   assert.equal(t.metric.length, t.uvs.length);
   assert.ok(t.metric.some(v => v > 0.3), 'ring arc lengths in metres');
+});
+
+// Directions along the skin at a particle: round the leg, and up it.
+function tangents(t, i) {
+  const n = [...t.restNormals.subarray(i * 3, i * 3 + 3)];
+  const u = [n[2], 0, -n[0]], ul = Math.hypot(...u);
+  const uu = u.map(v => v / ul);
+  const vv = [n[1] * uu[2] - n[2] * uu[1], n[2] * uu[0] - n[0] * uu[2], n[0] * uu[1] - n[1] * uu[0]];
+  return { n, u: uu, v: vv };
+}
+// Faces of the awake region whose normal has turned more than 90° from where it rests.
+function foldedFaces(t) {
+  let folded = 0;
+  const cross = (p, a, b, c) => {
+    const ux = p[b * 3] - p[a * 3], uy = p[b * 3 + 1] - p[a * 3 + 1], uz = p[b * 3 + 2] - p[a * 3 + 2];
+    const vx = p[c * 3] - p[a * 3], vy = p[c * 3 + 1] - p[a * 3 + 1], vz = p[c * 3 + 2] - p[a * 3 + 2];
+    return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+  };
+  for (const f of t.sim.faces) {
+    const a = t.faces[f * 3], b = t.faces[f * 3 + 1], c = t.faces[f * 3 + 2];
+    const now = cross(t.x, a, b, c), rest = cross(t.rest, a, b, c);
+    if (now[0] * rest[0] + now[1] * rest[1] + now[2] * rest[2] <= 0) folded++;
+  }
+  return folded;
+}
+const thighFront = t => restOf(t, nearest(t, [0.09, 0.5, 0.3]));
+
+test('a sideways pull lifts the fabric away from the leg instead of sliding it over the skin', () => {
+  const t = buildTights(body);
+  const from = thighFront(t), i = nearest(t, from), { n, u } = tangents(t, i);
+  pull(t, from, u, 0.06, 40);
+  const p = posOf(t, i), lift = (p[0] - from[0]) * n[0] + (p[1] - from[1]) * n[1] + (p[2] - from[2]) * n[2];
+  assert.ok(lift > 0.03, `lifted ${lift.toFixed(3)} m off the leg`);
+});
+
+test('pulling in any direction never folds the fabric over on itself', () => {
+  for (const at of ['thigh', 'outer']) {
+    for (let k = 0; k < 8; k++) {
+      const t = buildTights(body);
+      const from = at === 'thigh' ? thighFront(t) : outerThigh(t), { u, v } = tangents(t, nearest(t, from));
+      const a = (k / 8) * 2 * Math.PI, dir = u.map((x, c) => x * Math.cos(a) + v[c] * Math.sin(a));
+      pull(t, from, dir, 0.08, 40);
+      assert.equal(foldedFaces(t), 0, `${at}, pulling at ${k * 45}°`);
+    }
+  }
 });

@@ -223,7 +223,15 @@ export function buildSkirt(body, {
     cloth, rows, columns: M, pleats, perPleat, waistY, length, lastPinned,
     structural: Uint32Array.from(structural),
     tetherTo, tetherLen, outline,
-    collider: { top: colTop, step: (colTop - colBottom) / (colRows - 1), rows: colRows, R: colR, cz: envCz },
+    collider: {
+      top: colTop, step: (colTop - colBottom) / (colRows - 1), rows: colRows, R: colR, cz: envCz,
+      // widest body radius between each row and the next, for a quick "well clear" test
+      clear: Float32Array.from({ length: colRows - 1 }, (_, q) => {
+        let most = 0;
+        for (let b = 0; b < BINS; b++) most = Math.max(most, colR[q * BINS + b], colR[(q + 1) * BINS + b]);
+        return most + MARGIN;
+      }),
+    },
     faces: Uint32Array.from(faces),
     toParticle, uvs, indices: Uint32Array.from(tris),
     positions: new Float32Array(RV * 3), normals: new Float32Array(RV * 3), ao: new Float32Array(RV).fill(1),
@@ -248,7 +256,9 @@ function collideAll(s) {
     const f = (C.top - x[p + 1]) / C.step;
     if (f < 0 || f > C.rows - 1) continue;
     const q = Math.min(Math.floor(f), C.rows - 2), t = f - q;
-    const dx = x[p], dz = x[p + 2] - C.cz, r = Math.sqrt(dx * dx + dz * dz);
+    const dx = x[p], dz = x[p + 2] - C.cz, r2 = dx * dx + dz * dz, clear = C.clear[q];
+    if (r2 >= clear * clear) continue;              // well outside the body at this height
+    const r = Math.sqrt(r2);
     const bf = (((Math.atan2(dz, dx) / (2 * Math.PI)) * BINS) % BINS + BINS) % BINS;
     const b = Math.floor(bf), u = bf - b, b1 = (b + 1) % BINS;
     const ra = R[q * BINS + b] + (R[q * BINS + b1] - R[q * BINS + b]) * u;
@@ -384,6 +394,21 @@ function crestPerimeter(s, r) {
     total += Math.hypot(x[a] - x[b], x[a + 1] - x[b + 1], x[a + 2] - x[b + 2]);
   }
   return total;
+}
+
+// Hem height at evenly spaced angles round her (bin 0 points along +x), for shading the legs
+// underneath: each bin averages the hem particles within half a bin of its angle.
+export function hemProfile(s, out) {
+  const bins = out.length, x = s.cloth.x, cz = s.collider.cz, last = (s.rows - 1) * s.columns;
+  const sum = new Float64Array(bins), count = new Uint16Array(bins);
+  let mean = 0;
+  for (let j = 0; j < s.columns; j++) {
+    const p = (last + j) * 3, y = x[p + 1];
+    const k = ((Math.round((Math.atan2(x[p + 2] - cz, x[p]) / (2 * Math.PI)) * bins) % bins) + bins) % bins;
+    sum[k] += y; count[k]++; mean += y / s.columns;
+  }
+  for (let k = 0; k < bins; k++) out[k] = count[k] ? sum[k] / count[k] : mean;
+  return out;
 }
 
 export const hemPerimeter = s => crestPerimeter(s, s.rows - 1);

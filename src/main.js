@@ -4,14 +4,14 @@ import { readConfig } from './config.js';
 import { loadOutfit, saveOutfit, randomOutfit } from './outfit.js';
 import { buildBody } from './body.js';
 import { buildTights, stepTights, pinchTights, moveTightsPinch, releaseTights } from './tights.js';
-import { buildSkirt, stepSkirt, grabSkirt, moveSkirtGrab, releaseSkirt } from './skirt.js';
+import { buildSkirt, stepSkirt, grabSkirt, moveSkirtGrab, releaseSkirt, hemProfile } from './skirt.js';
 import { createRig, cutHidden } from './camera.js';
 import { createGestures } from './gestures.js';
 import { fixedSteps } from './loop.js';
 import { createStage } from './stage.js';
 import { createWardrobe } from './ui.js';
 import {
-  makeSkinMaterial, makeBriefsMaterial, makeTightsMaterial, makeSkirtMaterial, setTightsLook, setSkirtLook,
+  makeSkinMaterial, makeBriefsMaterial, makeTightsMaterial, makeSkirtMaterial, setTightsLook, setSkirtLook, underSkirt,
 } from './materials.js';
 
 const $ = id => document.getElementById(id);
@@ -74,7 +74,9 @@ function start() {
 
   const skin = makeSkinMaterial(outfit.skin.tone);
   const bodyMesh = new THREE.Mesh(geometry({ ...body.render, uvs: body.render.metric }), skin);
-  bodyMesh.castShadow = bodyMesh.receiveShadow = true;
+  // The legs take no shadow-map shadows: the skirt's shadow on them is drawn by the
+  // under-skirt shade instead, which stays smooth where a shadow map breaks into patches.
+  bodyMesh.castShadow = true;
   stage.scene.add(bodyMesh);
 
   const briefsTop = body.landmarks.briefsTop;
@@ -82,7 +84,6 @@ function start() {
     geometry({ ...layer(body, 0.0008, body.crotchY - 0.03, briefsTop + 0.01), uvs: null }),
     makeBriefsMaterial(config.briefsColor, { crotchY: body.crotchY, top: briefsTop }),
   );
-  briefs.receiveShadow = true;
   stage.scene.add(briefs);
 
   const tightsTop = 0.99 + (body.cutY - 1.1);
@@ -92,7 +93,6 @@ function start() {
     geometry({ ...tights, uvs: null }, { metric: [tights.metric, 2], stretch: [tights.renderStretch, 1] }, true),
     tightsMat,
   );
-  tightsMesh.receiveShadow = true;
   tightsMesh.renderOrder = 2;
   tightsMesh.visible = outfit.legwear.style === 'Tights';
   stage.scene.add(tightsMesh);
@@ -253,11 +253,17 @@ function start() {
       }
       if (tightsMesh.visible) stepTights(tights, 1 / 60, body);
     }
-    const shown = wearing().mesh;
-    if (clock.steps && shown && shown.visible) {
-      const g = shown.geometry;
+    const shown = wearing();
+    if (clock.steps && shown.mesh && shown.mesh.visible) {
+      const g = shown.mesh.geometry;
       g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = g.attributes.ao.needsUpdate = true;
       g.computeBoundingSphere();
+    }
+    underSkirt.uSkirtOn.value = shown.mesh && shown.mesh.visible ? 1 : 0;
+    if (underSkirt.uSkirtOn.value) {
+      hemProfile(shown.cloth, underSkirt.uHem.value);
+      underSkirt.uSkirtCz.value = shown.cloth.collider.cz;
+      underSkirt.uSkirtTop.value = shown.cloth.waistY;
     }
     if (tights.renderDirty) {
       const g = tightsMesh.geometry;

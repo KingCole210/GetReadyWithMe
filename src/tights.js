@@ -1,15 +1,18 @@
 // Tights: a skin-tight layer offset from the body. They sleep at rest until pinched; a pinch
 // wakes only the fabric near the finger and simulates it as a small cloth, then it sleeps again.
+import { smoothstep } from './mathx.js';
 import { createCloth, addDistances, setAttach, grab, setGrabTarget, releaseGrab, stepCloth } from './cloth.js';
-import { pushOutside } from './body.js';
 
 export const MAX_PULL = 0.07;          // metres a pinch can lift the fabric (stretchiness 1)
-const ACTIVE_RADIUS = 0.16;            // fabric woken around a pinch
+const ACTIVE_RADIUS = 0.13;            // fabric woken around a pinch
 const GRAB_RADIUS = 0.012;             // fabric held by the fingertips
 const EDGE_COMPLIANCE = 1e-5;          // knit stretch (stiffer jitters on the curved tube)
 const ATTACH_COMPLIANCE = 2e-4;        // how firmly the knit clings to skin
 const DAMPING = 8;
 const SLEEP = 0.0003;                  // metres from rest at which a released region sleeps
+const HAND_SPEED = 3.6;                // m/s: the held point chases the finger no faster than this
+const LEAN = 0.2;                      // how far a pinch leans toward the finger as it lifts
+const GATHER = 0.35;                   // fingers gather the pinched patch to this fraction of its size
 
 export const tightsCoverage = denier => 1 - Math.exp(-0.04 * denier);   // how much of the skin the knit hides
 export const stretchedCoverage = (c, areaRatio) => c / Math.max(1, areaRatio);
@@ -171,18 +174,23 @@ export function pinchTights(t, point) {
       weights.push(d < GRAB_RADIUS / 2 ? 1 : Math.max(0.2, 1 - (d - GRAB_RADIUS / 2) / (GRAB_RADIUS / 2)));
     }
   }
-  const anchor = [cx, cy, cz];
+  const anchor = [cx, cy, cz], normal = [...t.restNormals.subarray(core * 3, core * 3 + 3)];
   grab(s.cloth, Uint32Array.from(held), Float32Array.from(weights), anchor, { maxDist: t.maxPull * 1.02 });
-  t.pinch = { anchor };
+  t.pinch = { anchor, normal, hand: [...anchor], wanted: [...anchor], off: Float32Array.from(s.cloth.grabbed.off) };
 }
 
+// Pinched tights come away from the leg: whichever way the finger moves, the fabric lifts
+// off the skin, leaning toward the finger, and the pull gets stiffer toward its limit.
 export function moveTightsPinch(t, target) {
   if (!t.pinch || !t.sim) return;
-  const a = t.pinch.anchor, d = [target[0] - a[0], target[1] - a[1], target[2] - a[2]];
+  const a = t.pinch.anchor, n = t.pinch.normal, d = [target[0] - a[0], target[1] - a[1], target[2] - a[2]];
   const len = Math.hypot(...d);
   if (!Number.isFinite(len)) return;
-  const s = len > 1e-9 ? (t.maxPull * Math.tanh(len / t.maxPull)) / len : 0;   // stiffer toward the limit
-  setGrabTarget(t.sim.cloth, [a[0] + d[0] * s, a[1] + d[1] * s, a[2] + d[2] * s]);
+  if (len < 1e-9) { t.pinch.wanted = [...a]; return; }
+  const dn = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
+  const dir = [0, 1, 2].map(k => n[k] * len + (d[k] - n[k] * dn) * LEAN), dl = Math.hypot(...dir);
+  const pull = t.maxPull * Math.tanh(len / t.maxPull);
+  t.pinch.wanted = [0, 1, 2].map(k => a[k] + (dir[k] / dl) * pull);
 }
 
 export function releaseTights(t) {
@@ -228,42 +236,44 @@ function buildSim(t) {
 
 // Copy the small cloth back into the full tights.
 function syncBack(t) {
-  const { cloth, ids } = t.sim;
-  for (let j = 0; j < ids.length; j++) t.x.set(cloth.x.subarray(j * 3, j * 3 + 3), ids[j] * 3);
+  const { cloth, ids } = t.sim, cx = cloth.x, x = t.x;
+  for (let j = 0; j < ids.length; j++) {
+    const i = ids[j] * 3, p = j * 3;
+    x[i] = cx[p]; x[i + 1] = cx[p + 1]; x[i + 2] = cx[p + 2];
+  }
 }
 
+// Stretch (face area over rest area, averaged at each particle) and normals for the awake
+// region, in one pass over its faces. Every face around an awake particle is in sim.faces.
 function refresh(t) {
-  const { ids, faces } = t.sim;
-  const acc = new Map();
-  for (const f of faces) {
-    const a = t.faces[f * 3], b = t.faces[f * 3 + 1], c = t.faces[f * 3 + 2];
-    const ratio = triArea(t.x, a, b, c) / (t.restArea[f] || 1e-12);
-    for (const p of [a, b, c]) {
-      const e = acc.get(p) || [0, 0];
-      e[0] += ratio; e[1]++;
-      acc.set(p, e);
+  const { ids, faces, local } = t.sim, m = ids.length, X = t.x, F = t.faces;
+  const acc = t.sim.acc || (t.sim.acc = new Float64Array(m * 5));   // ratio sum, count, normal xyz
+  acc.fill(0);
+  for (let k = 0; k < faces.length; k++) {
+    const f = faces[k], a = F[f * 3] * 3, b = F[f * 3 + 1] * 3, c = F[f * 3 + 2] * 3;
+    const ux = X[b] - X[a], uy = X[b + 1] - X[a + 1], uz = X[b + 2] - X[a + 2];
+    const vx = X[c] - X[a], vy = X[c + 1] - X[a + 1], vz = X[c + 2] - X[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const ratio = Math.sqrt(nx * nx + ny * ny + nz * nz) / 2 / (t.restArea[f] || 1e-12);
+    for (let q = 0; q < 3; q++) {
+      const j = local[F[f * 3 + q]];
+      if (j < 0) continue;
+      const o = j * 5;
+      acc[o] += ratio; acc[o + 1]++; acc[o + 2] += nx; acc[o + 3] += ny; acc[o + 4] += nz;
     }
   }
-  const nrm = new Float32Array(3);
-  for (const i of ids) {
-    const e = acc.get(i);
-    t.stretch[i] = e ? e[0] / e[1] : 1;
-    // normal from the faces around this particle
-    nrm.fill(0);
-    for (let q = t.facesOf.start[i]; q < t.facesOf.start[i + 1]; q++) {
-      const f = t.facesOf.list[q], a = t.faces[f * 3], b = t.faces[f * 3 + 1], c = t.faces[f * 3 + 2];
-      const ux = t.x[b * 3] - t.x[a * 3], uy = t.x[b * 3 + 1] - t.x[a * 3 + 1], uz = t.x[b * 3 + 2] - t.x[a * 3 + 2];
-      const vx = t.x[c * 3] - t.x[a * 3], vy = t.x[c * 3 + 1] - t.x[a * 3 + 1], vz = t.x[c * 3 + 2] - t.x[a * 3 + 2];
-      nrm[0] += uy * vz - uz * vy; nrm[1] += uz * vx - ux * vz; nrm[2] += ux * vy - uy * vx;
-    }
-    const len = Math.hypot(nrm[0], nrm[1], nrm[2]);
+  for (let j = 0; j < m; j++) {
+    const i = ids[j], o = j * 5;
+    const stretch = acc[o + 1] > 0 ? acc[o] / acc[o + 1] : 1;
+    t.stretch[i] = stretch;
+    const nx = acc[o + 2], ny = acc[o + 3], nz = acc[o + 4], len = Math.sqrt(nx * nx + ny * ny + nz * nz);
     for (let q = t.rendersOf.start[i]; q < t.rendersOf.start[i + 1]; q++) {
       const rv = t.rendersOf.list[q];
-      t.positions[rv * 3] = t.x[i * 3]; t.positions[rv * 3 + 1] = t.x[i * 3 + 1]; t.positions[rv * 3 + 2] = t.x[i * 3 + 2];
+      t.positions[rv * 3] = X[i * 3]; t.positions[rv * 3 + 1] = X[i * 3 + 1]; t.positions[rv * 3 + 2] = X[i * 3 + 2];
       if (len > 1e-12) {
-        t.normals[rv * 3] = nrm[0] / len; t.normals[rv * 3 + 1] = nrm[1] / len; t.normals[rv * 3 + 2] = nrm[2] / len;
+        t.normals[rv * 3] = nx / len; t.normals[rv * 3 + 1] = ny / len; t.normals[rv * 3 + 2] = nz / len;
       }
-      t.renderStretch[rv] = t.stretch[i];
+      t.renderStretch[rv] = stretch;
     }
   }
   t.renderDirty = true;
@@ -285,13 +295,35 @@ function sleep(t) {
   t.renderDirty = true;
 }
 
+// Skin-tight cloth can't sink below the skin where it rests: keep each particle on the outer
+// side of its own resting tangent plane (cheap, and exact for the small lifts a pinch makes).
+function keepOffSkin(t, c) {
+  const ids = t.sim.ids, n = t.restNormals, r = t.rest;
+  for (let j = 0; j < c.n; j++) {
+    if (c.w[j] === 0) continue;
+    const i = ids[j] * 3, p = j * 3;
+    const d = (c.x[p] - r[i]) * n[i] + (c.x[p + 1] - r[i + 1]) * n[i + 1] + (c.x[p + 2] - r[i + 2]) * n[i + 2];
+    if (d < 0) { c.x[p] -= d * n[i]; c.x[p + 1] -= d * n[i + 1]; c.x[p + 2] -= d * n[i + 2]; }
+  }
+}
+
 export function stepTights(t, dt, body) {
   if (!t.sim) return false;
-  const { cloth } = t.sim, margin = t.thickness;
-  stepCloth(cloth, dt, {
-    gravity: [0, 0, 0], damping: DAMPING,
-    collide: c => { for (let j = 0; j < c.n; j++) if (c.w[j] > 0) pushOutside(body, c.x, j, margin); },
-  });
+  const { cloth } = t.sim, p = t.pinch;
+  if (p) {
+    const dx = p.wanted[0] - p.hand[0], dy = p.wanted[1] - p.hand[1], dz = p.wanted[2] - p.hand[2];
+    const len = Math.sqrt(dx * dx + dy * dy + dz * dz), most = HAND_SPEED * Math.min(dt, 1 / 30);
+    const k = len > most ? most / len : 1;
+    p.hand[0] += dx * k; p.hand[1] += dy * k; p.hand[2] += dz * k;
+    setGrabTarget(cloth, p.hand);
+    // As the fabric comes up between the fingers it gathers, so the tent rises to a point
+    // instead of a flat disc that the fabric around it would fold under.
+    const a = p.anchor, up = Math.hypot(p.hand[0] - a[0], p.hand[1] - a[1], p.hand[2] - a[2]);
+    const shrink = 1 - (1 - GATHER) * smoothstep(0, 0.015, up), off = cloth.grabbed.off;
+    for (let q = 0; q < off.length; q++) off[q] = p.off[q] * shrink;
+  }
+  t.sim.opts ||= { substeps: 4, strainPasses: 4, gravity: [0, 0, 0], damping: DAMPING, collide: c => keepOffSkin(t, c) };
+  stepCloth(cloth, dt, t.sim.opts);
   syncBack(t);
   refresh(t);
   if (!t.pinch) {
