@@ -5,6 +5,7 @@ import { loadOutfit, saveOutfit, randomOutfit } from './outfit.js';
 import { buildBody } from './body.js';
 import { buildTights, stepTights, pinchTights, moveTightsPinch, releaseTights, setTightsRips, mendTights, liveIndices, tornShade, ladderShade } from './tights.js';
 import { buildBriefs } from './briefs.js';
+import { createSkeleton, walkPose, poseBones, createDeformer, legCapsules, uncarry, restBones, STEPS_PER_SECOND } from './walk.js';
 import { buildSkirt, stepSkirt, grabSkirt, moveSkirtGrab, releaseSkirt, hemProfile } from './skirt.js';
 import { createRig, cutHidden } from './camera.js';
 import { createGestures } from './gestures.js';
@@ -89,8 +90,10 @@ function start() {
   const tightsTop = 0.99 + (body.cutY - 1.1);
   const tights = buildTights(body, { stretchiness: config.tights.stretchiness, topY: tightsTop, lift: briefsCut.lift });
   const tightsMat = makeTightsMaterial({ color: outfit.legwear.color, denier: outfit.legwear.denier, top: tightsTop, crotch: body.crotchY });
+  // The tights simulate in her resting pose; what's drawn is that, carried into her walking pose.
+  const tightsShow = { positions: Float32Array.from(tights.positions), normals: Float32Array.from(tights.normals), stretch: Float32Array.from(tights.renderStretch) };
   const tightsMesh = new THREE.Mesh(
-    geometry({ ...tights, uvs: null }, { metric: [tights.metric, 2], stretch: [tights.renderStretch, 1], torn: [new Float32Array(tights.toParticle.length), 1], ladder: [new Float32Array(tights.toParticle.length * 2), 2] }, true),
+    geometry({ positions: tightsShow.positions, normals: tightsShow.normals, uvs: null, indices: tights.indices }, { metric: [tights.metric, 2], stretch: [tightsShow.stretch, 1], torn: [new Float32Array(tights.toParticle.length), 1], ladder: [new Float32Array(tights.toParticle.length * 2), 2] }, true),
     tightsMat,
   );
   tightsMesh.renderOrder = 2;
@@ -107,6 +110,49 @@ function start() {
   bodice.castShadow = bodice.receiveShadow = true;
   bodice.visible = false;
   stage.scene.add(bodice);
+  // Walking: a skeleton carries the skin, the briefs, the bodice and the tights.
+  const skeleton = createSkeleton(body);
+  const posables = [bodyMesh, briefs, binding, bodice].map(mesh => {
+    const g = mesh.geometry, pos = g.attributes.position, nrm = g.attributes.normal;
+    pos.setUsage(THREE.DynamicDrawUsage); nrm.setUsage(THREE.DynamicDrawUsage);
+    g.boundingSphere.radius += 0.3;                  // room for a swinging leg
+    return { g, restP: Float32Array.from(pos.array), restN: Float32Array.from(nrm.array), def: createDeformer(skeleton, pos.array) };
+  });
+  const tightsDef = createDeformer(skeleton, tights.positions);
+  tightsMesh.geometry.boundingSphere.radius += 0.3;
+  // how much the knit over each knee opens as the knee bends (front of the knee, either leg)
+  const kneeOpen = new Float32Array(tights.toParticle.length);
+  for (let rv = 0; rv < kneeOpen.length; rv++) {
+    const p = tights.toParticle[rv], y = tights.rest[p * 3 + 1], nz = tights.restNormals[p * 3 + 2];
+    kneeOpen[rv] = Math.max(0, nz) * Math.exp(-Math.pow((y - skeleton.kneeY) / 0.05, 2)) * (tights.rest[p * 3] >= 0 ? 1 : -1);
+  }
+  let bones = restBones();
+  function poseAt(phase, amp) {
+    const q = walkPose(phase), k = leg => ({ hip: leg.hip * amp, knee: leg.knee * amp, ankle: leg.ankle * amp });
+    return { left: k(q.left), right: k(q.right), pelvis: { roll: q.pelvis.roll * amp, yaw: q.pelvis.yaw * amp, bob: 0 } };
+  }
+  function showPose(pose) {
+    for (const m of posables) {
+      m.def.deform(bones, m.restP, m.g.attributes.position.array, m.restN, m.g.attributes.normal.array);
+      m.g.attributes.position.needsUpdate = m.g.attributes.normal.needsUpdate = true;
+    }
+    showTights(pose);
+  }
+  function showTights(pose) {
+    const g = tightsMesh.geometry;
+    if (state.walkAmp > 0) {
+      tightsDef.deform(bones, tights.positions, tightsShow.positions, tights.normals, tightsShow.normals);
+      const kl = pose ? pose.left.knee : 0, kr = pose ? pose.right.knee : 0;
+      for (let rv = 0; rv < kneeOpen.length; rv++) {
+        const o = kneeOpen[rv];
+        tightsShow.stretch[rv] = tights.renderStretch[rv] * (1 + 0.8 * Math.abs(o) * (o > 0 ? kl : kr));
+      }
+    } else {
+      tightsShow.positions.set(tights.positions); tightsShow.normals.set(tights.normals); tightsShow.stretch.set(tights.renderStretch);
+    }
+    g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = g.attributes.stretch.needsUpdate = true;
+  }
+
   const garments = new Map();
   function garment(style, length) {
     if (style !== 'Pleated skirt' && style !== 'Pleated dress') return null;
@@ -116,7 +162,7 @@ function start() {
       const cloth = dress
         ? buildSkirt(body, {
           pleats: config.dress.pleats, length: config.dress.lengths[length], waistY: 1.05 + lift,
-          perPleat: 4, fullness: 1.7, rowStep: 0.028, pleatMemory: 3e-4, drape: 3e-4,
+          perPleat: 4, fullness: 1.7, rowStep: 0.028, pleatMemory: 6e-4, drape: 6e-4,
         })
         : buildSkirt(body, { pleats: config.skirt.pleats, length: config.skirt.lengths[length], waistY: 1.04 + lift });
       const mesh = new THREE.Mesh(geometry(cloth, { ao: [cloth.ao, 1] }, true), dress ? dressMat : skirtMat);
@@ -130,7 +176,7 @@ function start() {
   const wearing = () => garment(outfit.bottom.style, outfit.bottom.length) || { cloth: null, mesh: null };
 
   const rig = createRig({ cutY: body.cutY });
-  const state = { wind: false, time: 0, frameMs: 0, ready: false, grab: null };
+  const state = { wind: false, time: 0, frameMs: 0, ready: false, grab: null, walking: false, walkAmp: 0, walkPhase: 0, poseDirty: false, pinchRest: null };
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // ---- the outfit ----
@@ -156,6 +202,10 @@ function start() {
     { tabs: $('tabs'), styles: $('styles'), extra: $('extra'), extraLabel: $('extraLabel'), swatches: $('swatches') },
     config, outfit, wear,
   );
+  $('walk').addEventListener('click', () => {
+    state.walking = !state.walking;
+    $('walk').setAttribute('aria-pressed', String(state.walking));
+  });
   $('random').addEventListener('click', () => {
     const look = randomOutfit(config);
     look.legwear.rips = outfit.legwear.rips;          // Random changes clothes, not settings
@@ -190,11 +240,17 @@ function start() {
     const targets = [...[...garments.values()].map(g => g.mesh), bodice, tightsMesh, bodyMesh].filter(m => m.visible);
     const hits = rayAt(x, y).intersectObjects(targets, false);
     if (!hits.length || hits[0].object === bodyMesh || hits[0].object === bodice) return null;
-    return { garment: hits[0].object === tightsMesh ? 'tights' : 'skirt', point: hits[0].point.clone() };
+    const h = hits[0];
+    if (h.object === tightsMesh && state.walkAmp > 0) {   // where that spot of the tights is at rest
+      const pr = tights.toParticle[h.face.a];
+      return { garment: 'tights', point: h.point.clone(), rest: [...tights.x.subarray(pr * 3, pr * 3 + 3)] };
+    }
+    return { garment: h.object === tightsMesh ? 'tights' : 'skirt', point: h.point.clone() };
   }
   function startGrab(hit) {
     const p = hit.point.toArray();
-    if (hit.garment === 'tights') pinchTights(tights, p); else grabSkirt(wearing().cloth, p);
+    state.pinchRest = hit.rest || null;
+    if (hit.garment === 'tights') pinchTights(tights, hit.rest || p); else grabSkirt(wearing().cloth, p);
     stage.camera.getWorldDirection(camDir);
     plane.setFromNormalAndCoplanarPoint(camDir, hit.point);
     state.grab = hit.garment;
@@ -206,7 +262,10 @@ function start() {
   function moveGrab(e) {
     if (!state.grab) return;
     if (!rayAt(e.x, e.y).ray.intersectPlane(plane, hitPoint)) return;
-    if (state.grab === 'tights') moveTightsPinch(tights, hitPoint.toArray()); else moveSkirtGrab(wearing().cloth, hitPoint.toArray());
+    if (state.grab === 'tights') {
+      const target = state.pinchRest ? uncarry(bones, skeleton, state.pinchRest, hitPoint.toArray()) : hitPoint.toArray();
+      moveTightsPinch(tights, target);
+    } else moveSkirtGrab(wearing().cloth, hitPoint.toArray());
     ring.position.copy(hitPoint);
   }
   function endGrab() {
@@ -253,14 +312,24 @@ function start() {
     const t0 = performance.now();
     const clock = fixedSteps(acc, dt);
     acc = clock.acc;
+    let pose = null;
     for (let s = 0; s < clock.steps; s++) {
       state.time += 1 / 60;
+      // ease into and out of the walk
+      const was = state.walkAmp;
+      state.walkAmp = Math.max(0, Math.min(1, state.walkAmp + (state.walking ? 1 : -1) * (1 / 60) / 0.6));
+      if (state.walkAmp > 0) state.walkPhase = (state.walkPhase + STEPS_PER_SECOND / 60) % 1;
+      pose = state.walkAmp > 0 ? poseAt(state.walkPhase, state.walkAmp) : null;
+      bones = pose ? poseBones(skeleton, pose) : restBones();
+      const legs = (pose || was > 0) ? { pelvis: bones.pelvis, capsules: legCapsules(bones, skeleton), profileBelow: pose ? body.crotchY + 0.02 : -Infinity } : null;
       const worn = wearing();
       if (worn.mesh && worn.mesh.visible) {
-        stepSkirt(worn.cloth, 1 / 60, { body, windOn: state.wind && !reduceMotion, windStrength: config.wind.strength, time: state.time - (state.windStart || 0) });
+        stepSkirt(worn.cloth, 1 / 60, { body, windOn: state.wind && !reduceMotion, windStrength: config.wind.strength, time: state.time - (state.windStart || 0), pose: legs });
       }
       if (tightsMesh.visible) stepTights(tights, 1 / 60, body);
+      if (pose || was > 0) state.poseDirty = true;
     }
+    if (state.poseDirty) { showPose(pose); state.poseDirty = false; tights.renderDirty = false; }
     const shown = wearing();
     if (clock.steps && shown.mesh && shown.mesh.visible) {
       const g = shown.mesh.geometry;
@@ -274,8 +343,7 @@ function start() {
       underSkirt.uSkirtTop.value = shown.cloth.waistY;
     }
     if (tights.renderDirty) {
-      const g = tightsMesh.geometry;
-      g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = g.attributes.stretch.needsUpdate = true;
+      showTights(pose);
       tights.renderDirty = false;
     }
     if (tights.tornDirty) {                          // holes and ladders: draw only what's left
@@ -306,6 +374,7 @@ function start() {
     outfit: () => JSON.parse(JSON.stringify(outfit)),
     grabbing: () => !!state.grab,
     tightsActive: () => !!tights.sim,
+    walking: () => state.walkAmp,
     tornFaces: () => tights.torn.reduce((n, v) => n + v, 0),
     skirtVisible: () => outfit.bottom.style === 'Pleated skirt' && !!wearing().mesh?.visible,
     dressVisible: () => outfit.bottom.style === 'Pleated dress' && !!wearing().mesh?.visible,

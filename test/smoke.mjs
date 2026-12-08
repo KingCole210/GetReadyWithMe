@@ -140,6 +140,15 @@ async function interactionChecks(browser) {
   await waitSim(page, 0.5);
   check(await page.evaluate(() => window.__fittingRoom.tornFaces()) > 0, 'pulling hard rips the tights');
 
+  // Walking: she walks on the spot, the skirt keeps up, and stopping brings her back to rest.
+  await page.click('#walk');
+  await waitSim(page, 2);
+  const walking = await page.evaluate(() => window.__fittingRoom.walking());
+  const hemWalking = await page.evaluate(() => window.__fittingRoom.hemHeight());
+  await page.click('#walk');
+  await waitSim(page, 1.5);
+  check(walking === 1 && Number.isFinite(hemWalking) && await page.evaluate(() => window.__fittingRoom.walking()) === 0, 'she walks on the spot and stops again');
+
   // Turning the phone sideways keeps working.
   await page.setViewportSize({ width: 844, height: 390 });
   await page.waitForTimeout(800);

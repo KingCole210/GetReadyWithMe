@@ -9,10 +9,10 @@ const STITCH = 0.05;        // stitched-down pleats below the waistband (pinned)
 const MARGIN = 0.006;       // skirt sits this far off the skin (tights fit under)
 const FLOOR = 0.002;
 const FACE = 0.9;           // share of each pleat taken by the visible face
-const DAMPING = 3;          // air and fabric damping: swings, then settles in a couple of seconds
+const DAMPING = 2.2;        // air and fabric damping: swings, then settles in a couple of seconds
 const STEP = { substeps: 4, polish: 1, strainPasses: 3 };   // phone budget
 const HELD = { substeps: 4, polish: 4, strainPasses: 8 };   // while a hand pulls, hold the weave harder
-const HAND_SPEED = 3.6;     // m/s: the held point chases the finger no faster than this
+const HAND_SPEED = 5;       // m/s: the held point chases the finger no faster than this
 const HOLD = 0.03;          // fingertip reach on the fabric
 const MAX_TUG = 0.18;       // furthest a tug can take the fabric from where it was grabbed
 
@@ -56,7 +56,7 @@ function pleatDepth(sector, width) {
 
 export function buildSkirt(body, {
   pleats = 16, length = 0.40, waistY = 1.04, perPleat = 5, fullness = 1.12, rowStep = ROW_STEP,
-  pleatMemory = 2e-5, drape = 6e-5,     // compliance of the pleat creases and of vertical bending (higher = softer)
+  pleatMemory = 5e-5, drape = 2e-4,     // compliance of the pleat creases and of vertical bending (higher = softer)
 } = {}) {
   const M = pleats * perPleat;
   const rows = Math.max(8, Math.round(length / rowStep) + 1);
@@ -242,17 +242,50 @@ export function buildSkirt(body, {
   // Let it drop and settle before anyone sees it.
   for (let f = 0; f < 90; f++) stepCloth(cloth, 1 / 60, { ...STEP, damping: 6, collide: () => collideAll(s) });
   cloth.v.fill(0);
+  // where the stitched waistband sits at rest, so it can follow her hips when she walks
+  s.pinned = Uint32Array.from({ length: cloth.n }, (_, i) => i).filter(i => cloth.w[i] === 0);
+  s.pinRest = Float32Array.from([...s.pinned].flatMap(i => [cloth.x[i * 3], cloth.x[i * 3 + 1], cloth.x[i * 3 + 2]]));
   refresh(s);
   return s;
 }
 
+// Walking: the waistband rides on her hips, and the thighs and shins push the fabric out of
+// their way (capsules from the skeleton); her body's resting profile only holds the fabric off
+// the hips above the legs, since the legs below have moved.
+function followHips(s, P) {
+  const x = s.cloth.x, r = s.pinRest;
+  for (let k = 0; k < s.pinned.length; k++) {
+    const i = s.pinned[k] * 3, a = r[k * 3], b = r[k * 3 + 1], c = r[k * 3 + 2];
+    x[i] = P[0] * a + P[1] * b + P[2] * c + P[3];
+    x[i + 1] = P[4] * a + P[5] * b + P[6] * c + P[7];
+    x[i + 2] = P[8] * a + P[9] * b + P[10] * c + P[11];
+  }
+}
+function pushOffLegs(s, capsules) {
+  const { x, w, n } = s.cloth;
+  for (const [A, B, ra, rb] of capsules) {
+    const bx = B[0] - A[0], by = B[1] - A[1], bz = B[2] - A[2], bb = bx * bx + by * by + bz * bz;
+    for (let i = 0; i < n; i++) {
+      if (w[i] === 0) continue;
+      const p = i * 3, px = x[p] - A[0], py = x[p + 1] - A[1], pz = x[p + 2] - A[2];
+      const h = Math.max(0, Math.min(1, (px * bx + py * by + pz * bz) / bb));
+      const dx = px - bx * h, dy = py - by * h, dz = pz - bz * h, d = Math.hypot(dx, dy, dz);
+      const r = ra + (rb - ra) * h + MARGIN;
+      if (d >= r || d < 1e-9) continue;
+      const k = (r - d) / d;
+      x[p] += dx * k; x[p + 1] += dy * k; x[p + 2] += dz * k;
+    }
+  }
+}
+
 // Keep every free particle outside the body's radial profile at its height (fast: no polygons).
-function collideAll(s) {
+function collideAll(s, profileBelow = -Infinity) {
   const { x, w, n } = s.cloth, C = s.collider, R = C.R;
   for (let i = 0; i < n; i++) {
     if (w[i] === 0) continue;
     const p = i * 3;
     if (x[p + 1] < FLOOR) x[p + 1] = FLOOR;
+    if (x[p + 1] < profileBelow) continue;
     const f = (C.top - x[p + 1]) / C.step;
     if (f < 0 || f > C.rows - 1) continue;
     const q = Math.min(Math.floor(f), C.rows - 2), t = f - q;
@@ -332,7 +365,8 @@ function refresh(s) {
   }
 }
 
-export function stepSkirt(s, dt, { body, windOn = false, windStrength = 1, time = 0 } = {}) {
+export function stepSkirt(s, dt, { body, windOn = false, windStrength = 1, time = 0, pose = null } = {}) {
+  if (pose) followHips(s, pose.pelvis);
   if (windOn && windStrength > 0) applyWind(s, Math.min(dt, 1 / 30), windStrength, time);
   const p = s.pinch;
   if (p) {
@@ -341,7 +375,8 @@ export function stepSkirt(s, dt, { body, windOn = false, windStrength = 1, time 
     for (let c = 0; c < 3; c++) p.hand[c] += d[c] * k;
     setGrabTarget(s.cloth, p.hand);
   }
-  stepCloth(s.cloth, dt, { ...(p ? HELD : STEP), damping: DAMPING, collide: () => collideAll(s) });
+  const collide = pose ? () => { collideAll(s, pose.profileBelow); pushOffLegs(s, pose.capsules); } : () => collideAll(s);
+  stepCloth(s.cloth, dt, { ...(p ? HELD : STEP), damping: DAMPING, collide });
   refresh(s);
 }
 

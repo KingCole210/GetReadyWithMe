@@ -196,3 +196,43 @@ test('the short skirt ends above the crotch, so her briefs show below the hem', 
   assert.ok(lowest > body.crotchY + 0.01, `hem ${lowest.toFixed(3)} m, crotch ${body.crotchY.toFixed(3)} m`);
   assert.ok(worstPenetration(s) < 0.002, `inside the body by ${worstPenetration(s)}`);
 });
+
+// ---- walking ----
+import { createSkeleton, walkPose, poseBones, legCapsules } from '../src/walk.js';
+const sk = createSkeleton(body);
+const poseAt = ph => { const bones = poseBones(sk, walkPose(ph)); return { pelvis: bones.pelvis, capsules: legCapsules(bones, sk), profileBelow: body.crotchY + 0.02 }; };
+function insideCapsules(s, caps) {
+  let worst = 0;
+  const x = s.cloth.x;
+  for (let i = 0; i < s.cloth.n; i++) {
+    for (const [a, b, ra, rb] of caps) {
+      const ab = [0, 1, 2].map(k => b[k] - a[k]), ap = [0, 1, 2].map(k => x[i * 3 + k] - a[k]);
+      const h = Math.max(0, Math.min(1, (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / (ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2)));
+      const d = Math.hypot(...ap.map((v, k) => v - ab[k] * h));
+      worst = Math.max(worst, ra + (rb - ra) * h - d);
+    }
+  }
+  return worst;
+}
+
+test('walking, her thighs push the skirt along and never poke through it', () => {
+  const s = hung({ length: 0.4 });
+  let t = 0, worst = 0;
+  const frontLeftHem = () => {
+    const last = (s.rows - 1) * s.columns;
+    let z = -Infinity;
+    for (let j = 0; j < s.columns; j++) { const p = (last + j) * 3; if (s.cloth.x[p] > 0.03) z = Math.max(z, s.cloth.x[p + 2]); }
+    return z;
+  };
+  const still = frontLeftHem();
+  let reach = still;
+  for (let f = 0; f < 150; f++) {
+    const ph = (f * DT * 0.9) % 1, pose = poseAt(ph);
+    stepSkirt(s, DT, { body, time: t += DT, pose });
+    if (f > 30) worst = Math.max(worst, insideCapsules(s, pose.capsules));
+    reach = Math.max(reach, frontLeftHem());
+  }
+  assert.ok(reach - still > 0.02, `hem swung ${((reach - still) * 100).toFixed(1)} cm forward`);
+  assert.ok(worst < 0.004, `a leg pokes ${(worst * 1000).toFixed(1)} mm through`);
+  assert.ok(s.cloth.x.every(Number.isFinite));
+});

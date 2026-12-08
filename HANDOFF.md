@@ -23,6 +23,12 @@ The owner wants it to look real, "not Roblox", and wants to be able to edit it t
   - elastic bindings with real thickness along all three edges, and a cotton jersey texture
   - the tights sit over them
 - The lights turn with the camera, so whichever side you view her from is lit and shaded.
+- **Walking** (Walk button): she walks on the spot.
+  - `src/walk.js` has a small skeleton (pelvis; thigh, shin and foot per leg). It carries the
+    skin, briefs, bodice and tights with weights that depend only on where a point sits at rest.
+  - The tights simulate in the resting pose and are drawn carried into the walking pose.
+  - The skirt and dress ride on her hips and get pushed by capsules round each thigh and shin.
+  - The gait curves are in `walkPose`.
 - **The tights rip** (a Rips chip in the Legwear tab, on by default):
   - Pull far enough past the knit's normal limit and the most stretched stitches break, a few
     per frame, so the hole opens progressively.
@@ -56,9 +62,9 @@ The owner wants it to look real, "not Roblox", and wants to be able to edit it t
 
 ```bash
 npm install
-npm test          # 120 unit tests (node:test), about 20 s
+npm test          # 128 unit tests (node:test), about 25 s
 npm run build     # bundles src/ into dist/index.html (one self-contained page)
-npm run smoke     # 21 browser checks; needs Chrome at /usr/bin/google-chrome
+npm run smoke     # 22 browser checks; needs Chrome at /usr/bin/google-chrome
 ```
 
 Open `dist/index.html` in a browser to play. three.js 0.180.0 loads from cdn.jsdelivr.net
@@ -93,6 +99,7 @@ breaking the page. Rebuild after editing (`npm run build`).
 | `src/cloth.js` | XPBD cloth solver: distance constraints, strain limiting, attachments, grab with reach limits |
 | `src/tights.js` | Tights layer, coverage maths, local pinch simulation that sleeps and wakes |
 | `src/skirt.js` | Pleated skirt and dress: rest shape, simulation, hem grab, air from below, fold shading, hem profile |
+| `src/walk.js` | Walking: skeleton, gait, skin weights, deformers, leg capsules for the skirt |
 | `src/camera.js` | Orbit rig with limits that keep the waist cut out of view |
 | `src/gestures.js` | Pointer gestures: pinch, orbit, zoom, pan, cancel, lost capture |
 | `src/loop.js` | Fixed-step clock: 60 Hz, at most 3 steps per frame |
