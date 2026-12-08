@@ -1,0 +1,135 @@
+# Fitting Room: handoff notes
+
+A realistic 3D dress-up game in the browser. The cloth behaves like real fabric, in the
+style of the Filament demo (play.liyue.io/filament), except nothing ever tears. Stage 1
+covers the body from the waist down. All the code is original, written from scratch, with no
+code or assets taken from Filament.
+
+The owner wants it to look real, "not Roblox", and wants to be able to edit it themselves.
+
+## What works today
+
+- A procedural body from the waist down: hips, legs, knees, calves and feet, in five skin tones.
+  Skin uses pores, a roughness map and wrap-around light for a soft, skin-like look.
+- **Tights** in 10/20/40/80 denier or none (bare legs), in six colours. The tights are sheer, and
+  where they're stretched, seen face-on or seen edge-on, they let more or less skin show
+  through. Pinch the tights and pull: the fabric lifts off the leg into a smooth tent, then
+  springs back and goes to sleep.
+- **Pleated skirt**: a knife-pleated mini skirt, solid or in one of three plaids. Grab the hem and
+  tug it. The pleats open, then fold back.
+- **Pleated dress**: a full sunray-pleated midi dress with a bodice layer above the waist.
+- **Wind** is air from below, like the subway-grate scene in old movies. It comes in puffs that
+  start the moment the button is pressed, and the dress billows up and out.
+- Underwear (briefs) is always on underneath. Choosing "Underwear" as the bottom just removes
+  the skirt or dress.
+- Orbit, zoom and pan the camera. The camera never shows above the waist cut at y = 1.10 m.
+- The outfit is saved on the device under the localStorage key `fitting-room-look-v1`.
+- The page is a single self-contained HTML file that runs on phones and desktops.
+
+## Quick start
+
+```bash
+npm install
+npm test          # 95 unit tests (node:test), about 15 s
+npm run build     # bundles src/ into dist/index.html (one self-contained page)
+npm run smoke     # 19 browser checks; needs Chrome at /usr/bin/google-chrome
+```
+
+Open `dist/index.html` in a browser to play. three.js 0.180.0 loads from cdn.jsdelivr.net
+through the import map in `page/template.html`. Everything else is inlined into the page.
+
+## Editing the game
+
+The `window.GAME = {...}` block at the top of `page/template.html`, marked **EDIT ME**, holds
+the fun knobs:
+
+- title, skin tones, tights colours and thicknesses
+- skirt colours, plaids, pleat count and length
+- dress pleats and length
+- body shape: hips, thighs, calves, leg length
+- wind strength
+- quality
+- the starting outfit
+
+`src/config.js` checks and clamps every value, so a typo falls back to a default instead of
+breaking the page. Rebuild after editing (`npm run build`).
+
+## Map of the code
+
+| File | What it does |
+| --- | --- |
+| `src/config.js` | Defaults and validation of the EDIT ME block |
+| `src/outfit.js` | Outfit state: normalise, save, load, random |
+| `src/mathx.js` | clamp, lerp, smoothstep, monotone spline |
+| `src/body.js` | Procedural body mesh from lofted rings; collision (`pushOutside`); landmarks |
+| `src/cloth.js` | XPBD cloth solver: distance constraints, strain limiting, attachments, grab with reach limits |
+| `src/tights.js` | Tights layer, coverage maths, local pinch simulation that sleeps and wakes |
+| `src/skirt.js` | Pleated skirt and dress: rest shape, simulation, hem grab, air from below, fold shading, hem profile |
+| `src/camera.js` | Orbit rig with limits that keep the waist cut out of view |
+| `src/gestures.js` | Pointer gestures: pinch, orbit, zoom, pan, cancel, lost capture |
+| `src/loop.js` | Fixed-step clock: 60 Hz, at most 3 steps per frame |
+| `src/materials.js` | Skin, briefs, tights and skirt materials (three.js shader patches), generated textures, under-skirt shade |
+| `src/stage.js` | Renderer, lights, environment, floor shadow |
+| `src/ui.js` | Wardrobe panel |
+| `src/main.js` | Wiring and game loop; `window.__fittingRoom` read-only hooks used by the smoke test |
+| `page/template.html` | Page markup, styles, EDIT ME block, import map |
+| `build.mjs` | esbuild bundle into the template, producing `dist/index.html` |
+
+## How the physics works, in brief
+
+- **Solver**: small-steps XPBD with these features:
+  - Constraints are solved in one fixed order. Alternating sweeps made the cloth jitter.
+  - Hard strain limits are applied after the soft solve, so the weave never stretches past
+    its limit. That limit is also why nothing can tear.
+  - A grab holds a patch of particles. Every other particle gets a reach limit, which is its
+    path length along the fabric from the grab, so even a wild pull can't overstretch anything.
+- **Tights** are skin-tight and asleep at rest:
+  - A pinch wakes only the fabric within 13 cm and simulates it as a small cloth with a
+    pinned rim.
+  - Each particle stays on the outer side of its own resting skin plane.
+  - The pinch lifts the fabric off the leg, leaning a little toward the finger. The fingers
+    gather the held patch as it lifts, so the tent rises to a point without folding under.
+  - The pull limit is 7 cm and grows stiffer toward the limit (tanh).
+- **Skirt and dress**:
+  - A pleated tube stitched at the waistband (top 5 cm pinned).
+  - It collides with a precomputed radial profile of the body, which is O(1) per particle.
+  - Pleat memory comes from soft ring bending.
+  - The held hem point chases the finger at up to 3.6 m/s, and a tug is clamped to 18 cm.
+- **Air from below**: a per-particle updraft, strongest at the hem and fading toward the waist,
+  with a travelling flutter round the skirt. Push weakens as the fabric nears the air's speed,
+  so the dress billows rather than flipping over.
+- **Budget**: a skirt plus an active tights pinch costs about 2.6 ms per frame in Node. The test
+  limit is 4 ms. The full dress in wind costs about 2.7 ms on the phone body mesh.
+
+## Tests and conventions
+
+- The work was test-first throughout. Every behaviour has a `node:test` unit test in `test/`.
+  Read the test names for the spec.
+- `test/perf.test.mjs` uses the median of five 30-frame batches, because the machine it ran on
+  was noisy.
+- `test/smoke.mjs` uses Playwright with real Chrome (SwiftShader WebGL). It covers:
+  - rendering on phone and desktop
+  - pinch, release and sleep
+  - hem tug
+  - changing outfit mid-pinch
+  - reload persistence, including a saved dress
+  - dress lift in the air
+  - landscape keeping the cut hidden
+
+  It waits on simulated time, not wall time.
+- The plan is in `docs/superpowers/plans/`. `docs/superpowers/decisions-stage-1.md` lists every
+  judgement call made during the build, each with what it costs if it was wrong. Read it before
+  changing tuning values.
+
+## Known rough edges / good next steps
+
+- Up close the feet still look a little like slippers.
+- The pore pattern on bare legs mirrors along the back of each leg. This is how the texture
+  seam was removed.
+- `hemProfile` in `src/skirt.js` allocates two small typed arrays every frame. They could be
+  cached.
+- One test in `test/perf.test.mjs` is still named "the phone dress", although phones now use the
+  same dress as desktop.
+- Stage 2 would be the upper body. Today the camera rig and the dress bodice stop at y = 1.10 m.
+- Easy wins: more underwear styles or colours (`briefsColor` in the EDIT ME block), more skirt
+  lengths, more garments built on `buildSkirt`.
