@@ -223,12 +223,21 @@ export function makeTightsMaterial({ color, denier, top }) {
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, m.userData.uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float stretch;\nattribute vec2 metric;\nvarying float vStretch;\nvarying vec2 vMetric;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvStretch = stretch;\nvMetric = metric;');
+      .replace('#include <common>', '#include <common>\nattribute float stretch;\nattribute vec2 metric;\nattribute float torn;\nattribute vec2 ladder;\nvarying float vStretch;\nvarying vec2 vMetric;\nvarying float vTorn;\nvarying vec2 vLadder;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvStretch = stretch;\nvMetric = metric;\nvTorn = torn;\nvLadder = ladder;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uCoverage;\nuniform float uTop;\nvarying float vStretch;\nvarying vec2 vMetric;')
+      .replace('#include <common>', '#include <common>\nuniform float uCoverage;\nuniform float uTop;\nvarying float vStretch;\nvarying vec2 vMetric;\nvarying float vTorn;\nvarying vec2 vLadder;')
       .replace('#include <opaque_fragment>', `
+        if (vTorn > 0.5) discard;                                                     // a hole or a ladder
         float cover = uCoverage / max(1.0, vStretch);
+        cover = mix(cover, 0.92, smoothstep(0.22, 0.5, vTorn) * 0.7);                  // the knit rolls at a torn edge
+        if (vLadder.y > 0.25) {                                                        // a ladder: one column of loops has dropped
+          float d = abs(vMetric.x - vLadder.x / vLadder.y), on = smoothstep(0.25, 0.6, vLadder.y);
+          float rung = 0.5 + 0.5 * cos(vMetric.y * 6.2832 / 0.0011);                   // the crossing threads that are left
+          rung = mix(rung, 0.5, smoothstep(0.3, 0.8, fwidth(vMetric.y / 0.0011)));
+          cover = mix(cover, min(1.0, cover * 1.4), on * smoothstep(0.0012, 0.002, d) * (1.0 - smoothstep(0.002, 0.0032, d)));
+          cover = mix(cover, 0.04 + 0.22 * rung, on * (1.0 - smoothstep(0.0012, 0.0021, d)));
+        }
         cover = mix(cover, 0.95, smoothstep(uTop - 0.032, uTop - 0.02, vWorld.y));     // knitted waistband
         float cosV = abs(dot(normalize(normal), normalize(vViewPosition)));
         float seen = 1.0 - pow(1.0 - clamp(cover, 0.0, 0.995), 1.0 / max(cosV, 0.08));

@@ -13,6 +13,26 @@ const SLEEP = 0.0003;                  // metres from rest at which a released r
 const HAND_SPEED = 3.6;                // m/s: the held point chases the finger no faster than this
 const LEAN = 0.2;                      // how far a pinch leans toward the finger as it lifts
 const GATHER = 0.35;                   // fingers gather the pinched patch to this fraction of its size
+// Ripping (when switched on): knit stretched past TEAR beyond its length breaks, the fabric on
+// both sides of it is gone, and the hole sets off a ladder that runs along the leg.
+const TEAR = 1.4;                      // strain at which a knit edge breaks (stretchiness 1)
+const TEAR_AT = 1.1;                   // ...once the pinch is pulled past this share of its usual limit
+const RIP_PULL = 1.6;                  // a pinch may pull this much further when the tights can rip
+const RUN_STEP = 0.07;                 // seconds for a ladder to run one ring (about 14 cm/s)
+const RUN_RINGS = [6, 18];             // how many rings a ladder runs (about 6-18 cm)
+const BREAKS_PER_STEP = 3;             // a rip opens a few stitches at a time, not all at once
+const RUN_LOW = 0.12, RUN_TOP_GAP = 0.035;   // ladders stop above the ankle and below the waistband
+
+// Small seeded random numbers, so a given pair of tights always tears the same way.
+function random(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 export const tightsCoverage = denier => 1 - Math.exp(-0.04 * denier);   // how much of the skin the knit hides
 export const stretchedCoverage = (c, areaRatio) => c / Math.max(1, areaRatio);
@@ -24,7 +44,7 @@ const triArea = (p, a, b, c) => {
   return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
 };
 
-export function buildTights(body, { thickness = 0.0016, topY = 0.99, stretchiness = 1, lift = null } = {}) {
+export function buildTights(body, { thickness = 0.0016, topY = 0.99, stretchiness = 1, lift = null, seed = 1 } = {}) {
   const N = body.segments, N1 = N + 1, No = body.outer, bp = body.positions, bn = body.normals;
   const particleOf = new Int32Array(body.positions.length / 3).fill(-1);
   const bodyVertex = [];
@@ -119,18 +139,204 @@ export function buildTights(body, { thickness = 0.0016, topY = 0.99, stretchines
 
   const x = new Float32Array(rest), active = new Uint8Array(n);
   const t = {
-    n, rest, x, active, restNormals, thickness,
+    n, rest, x, active, restNormals, thickness, topY,
     edges: Uint32Array.from(edges), seamPairs: Uint32Array.from(seams),
     faces, restArea, facesOf, rendersOf,
     bodyVertex: Uint32Array.from(bodyVertex),
     stretch: new Float32Array(n).fill(1),
     positions, normals, uvs, metric, indices: Uint32Array.from(tris), renderStretch,
     toParticle: Uint32Array.from(toParticle),
-    maxPull: MAX_PULL * stretchiness, maxStrain: 1.5 * stretchiness,
+    basePull: MAX_PULL * stretchiness, maxPull: MAX_PULL * stretchiness, maxStrain: 1.5 * stretchiness,
+    tearStrain: TEAR * stretchiness, rips: false,
     sim: null, pinch: null, renderDirty: false,
   };
+  Object.assign(t, tearMap(t, body, particleOf, firstRing), { rand: random(seed) });
   t.cloth = { n, rest, x, active };
   return t;
+}
+
+// What tearing needs: which faces lie on each knit edge, which knit edges each face has, each
+// face's partner in its quad and the quad's diagonal edge, and where each quad sits (leg, ring,
+// column) so a ladder can run from quad to quad along the leg.
+function tearMap(t, body, particleOf, firstRing) {
+  const N = body.segments, R = body.legs[0].ringCount, n = t.n, E = t.edges.length / 2, F = t.faces.length / 3;
+  const key = (a, b) => (a < b ? a * n + b : b * n + a);
+  const edgeOf = new Map();
+  for (let e = 0; e < E; e++) edgeOf.set(key(t.edges[e * 2], t.edges[e * 2 + 1]), e);
+  const faceEdges = new Int32Array(F * 3).fill(-1), edgeFaces = new Int32Array(E * 2).fill(-1);
+  for (let f = 0; f < F; f++) {
+    for (let c = 0; c < 3; c++) {
+      const e = edgeOf.get(key(t.faces[f * 3 + c], t.faces[f * 3 + (c + 1) % 3]));
+      if (e === undefined) continue;
+      faceEdges[f * 3 + c] = e;
+      edgeFaces[e * 2 + (edgeFaces[e * 2] < 0 ? 0 : 1)] = f;
+    }
+  }
+  // Faces come in quad pairs (2q, 2q + 1); the corners they don't share are the quad's diagonal.
+  const quadDiag = new Int32Array(F >> 1).fill(-1), quadAt = new Map(), quadRing = new Int32Array(F >> 1);
+  const ringOf = v => Math.floor(v / N) - (v >= R * N ? R : 0), legOf = v => (v >= R * N ? 1 : 0);
+  for (let q = 0; q < F >> 1; q++) {
+    const A = [0, 1, 2].map(c => t.faces[q * 6 + c]), B = [0, 1, 2].map(c => t.faces[q * 6 + 3 + c]);
+    const a = A.find(v => !B.includes(v)), d = B.find(v => !A.includes(v));
+    if (a === undefined || d === undefined) continue;
+    const e = edgeOf.get(key(a, d));
+    if (e !== undefined) quadDiag[q] = e;
+    const v = t.bodyVertex[a];                     // the quad's corner at (ring, column)
+    quadRing[q] = ringOf(v);
+    quadAt.set((legOf(v) * R + ringOf(v)) * N + (v % N), q);
+  }
+  return {
+    faceEdges, edgeFaces, quadDiag, quadAt, quadRing, ringsPerLeg: R, segments: N,
+    broken: new Uint8Array(E), torn: new Uint8Array(F), laddered: new Uint8Array(F >> 1), runs: [], tornDirty: false,
+  };
+}
+
+// Let the tights rip (or not). Ripping also lets a pinch pull further before it holds.
+export function setTightsRips(t, on) {
+  t.rips = !!on;
+  t.maxPull = t.basePull * (t.rips ? RIP_PULL : 1);
+}
+
+// A new pair: every hole and ladder gone.
+export function mendTights(t) {
+  if (t.sim) { releaseGrab(t.sim.cloth); sleep(t); }
+  t.pinch = null;
+  t.broken.fill(0);
+  t.torn.fill(0);
+  t.laddered.fill(0);
+  t.runs = [];
+  t.tornDirty = true;
+}
+
+// How torn the fabric is at each render vertex: the share of the faces round it that are gone,
+// boosted so a ladder one stitch wide still opens. The shader cuts the knit away above 0.5 and
+// thickens it just below, which rounds the edges of a hole and clears stray bits inside it.
+export function tornShade(t, out) {
+  const { start, list } = t.facesOf;
+  for (let i = 0; i < t.n; i++) {
+    let gone = 0;
+    for (let q = start[i]; q < start[i + 1]; q++) gone += t.torn[list[q]];
+    const v = start[i + 1] > start[i] ? Math.min(1, (1.6 * gone) / (start[i + 1] - start[i])) : 0;
+    for (let q = t.rendersOf.start[i]; q < t.rendersOf.start[i + 1]; q++) out[t.rendersOf.list[q]] = v;
+  }
+  return out;
+}
+
+// Where the ladders are, per render vertex: (u * on, on), with u the distance round the leg (in
+// the knit's metric coordinates) of the middle of the laddered column and `on` whether a laddered
+// quad touches the vertex. Dividing by `on` gives the shader the column's centre even part-way
+// across a neighbouring quad, so the ladder is drawn as a thin stripe, not a quad-wide band.
+export function ladderShade(t, out) {
+  out.fill(0);
+  const { start, list } = t.facesOf, rv0 = i => t.rendersOf.list[t.rendersOf.start[i]];
+  for (let i = 0; i < t.n; i++) {
+    let u = 0, count = 0;
+    for (let q = start[i]; q < start[i + 1]; q++) {
+      const quad = list[q] >> 1;
+      if (!t.laddered[quad]) continue;
+      let c = 0;
+      for (let k = 0; k < 6; k++) c += t.metric[rv0(t.faces[quad * 6 + k]) * 2] / 6;
+      u += c; count++;
+    }
+    if (!count) continue;
+    for (let q = t.rendersOf.start[i]; q < t.rendersOf.start[i + 1]; q++) {
+      const rv = t.rendersOf.list[q];
+      out[rv * 2] = u / count; out[rv * 2 + 1] = 1;
+    }
+  }
+  return out;
+}
+
+// The render triangles still there (render triangle f is face f).
+export function liveIndices(t) {
+  const out = new Uint32Array(t.indices.length - t.torn.reduce((s, v) => s + v, 0) * 3);
+  let w = 0;
+  for (let f = 0; f < t.torn.length; f++) {
+    if (t.torn[f]) continue;
+    out[w++] = t.indices[f * 3]; out[w++] = t.indices[f * 3 + 1]; out[w++] = t.indices[f * 3 + 2];
+  }
+  return out;
+}
+
+function breakEdge(t, e) {
+  if (e < 0 || t.broken[e]) return;
+  t.broken[e] = 1;
+  const c = t.sim ? t.sim.constraintOf[e] : -1;
+  if (c >= 0) { t.sim.cloth.dist.comp[c] = Infinity; t.sim.cloth.dist.max[c] = Infinity; }
+  tearFace(t, t.edgeFaces[e * 2]);
+  tearFace(t, t.edgeFaces[e * 2 + 1]);
+}
+
+// A torn face is gone; any knit edge left with no fabric on either side goes with it.
+function tearFace(t, f) {
+  if (f < 0 || t.torn[f]) return;
+  t.torn[f] = 1;
+  t.tornDirty = true;
+  for (let c = 0; c < 3; c++) {
+    const e = t.faceEdges[f * 3 + c];
+    if (e < 0 || t.broken[e]) continue;
+    const f0 = t.edgeFaces[e * 2], f1 = t.edgeFaces[e * 2 + 1];
+    if ((f0 < 0 || t.torn[f0]) && (f1 < 0 || t.torn[f1])) breakEdge(t, e);
+  }
+  if (t.torn[f ^ 1]) breakEdge(t, t.quadDiag[f >> 1]);
+}
+
+// Pulled past where the knit would normally stop, the most stretched knit breaks and the hole
+// grows while the pull goes on. Letting go of a torn pinch sets off a ladder or two.
+function tearOverstretched(t) {
+  const p = t.pinch, lifted = Math.hypot(p.hand[0] - p.anchor[0], p.hand[1] - p.anchor[1], p.hand[2] - p.anchor[2]);
+  if (lifted < t.basePull * TEAR_AT) return;
+  const { cloth, knit } = t.sim, { a, b, len } = cloth.dist, x = cloth.x, limit = 1 + t.tearStrain;
+  const worst = [];                                                 // the most stretched few, [strain, c]
+  for (let c = 0; c < knit.length; c++) {
+    if (t.broken[knit[c]]) continue;
+    const i = a[c] * 3, j = b[c] * 3;
+    const strain = Math.hypot(x[i] - x[j], x[i + 1] - x[j + 1], x[i + 2] - x[j + 2]) / len[c];
+    if (strain <= limit) continue;
+    if (worst.length < BREAKS_PER_STEP) worst.push([strain, c]);
+    else {
+      let m = 0;
+      for (let q = 1; q < worst.length; q++) if (worst[q][0] < worst[m][0]) m = q;
+      if (strain > worst[m][0]) worst[m] = [strain, c];
+    }
+  }
+  for (const [, c] of worst) {
+    const e = knit[c];
+    breakEdge(t, e);
+    const f = Math.max(t.edgeFaces[e * 2], t.edgeFaces[e * 2 + 1]);
+    if (p.firstQuad === undefined && f >= 0) p.firstQuad = f >> 1;   // where the hole began
+  }
+}
+
+function startLadders(t, q) {
+  const v = t.bodyVertex[t.faces[q * 6]];
+  const N = t.segments, R = t.ringsPerLeg, leg = v >= R * N ? 1 : 0, k = v % N;
+  const length = () => RUN_RINGS[0] + Math.floor(t.rand() * (RUN_RINGS[1] - RUN_RINGS[0] + 1));
+  const dir = t.rand() < 0.5 ? 1 : -1;
+  t.runs.push({ leg, k, ring: t.quadRing[q], dir, left: length(), timer: 0 });
+  if (t.rand() < 0.5) t.runs.push({ leg, k, ring: t.quadRing[q], dir: -dir, left: length(), timer: 0 });
+}
+
+// Ladders run one ring at a time along their column, dropping its loops so only the crossing
+// threads are left, until they've run their length or reach the ankle or the waistband.
+function advanceRuns(t, dt) {
+  const N = t.segments, R = t.ringsPerLeg;
+  for (const run of t.runs) {
+    run.timer += dt;
+    while (run.left > 0 && run.timer >= RUN_STEP) {
+      run.ring += run.dir;
+      const q = t.quadAt.get((run.leg * R + run.ring) * N + run.k);
+      const y = q === undefined ? -1 : t.rest[t.faces[q * 6] * 3 + 1];
+      if (q === undefined || y < RUN_LOW || y > t.topY - RUN_TOP_GAP) { run.left = 0; break; }
+      if ((t.torn[q * 2] && t.torn[q * 2 + 1]) || t.laddered[q]) continue;   // crossing a hole: no time, no length
+      run.timer -= RUN_STEP;
+      t.laddered[q] = 1;                    // this column's loops drop; the crossing threads stay
+      breakEdge(t, t.quadDiag[q]);
+      t.tornDirty = true;
+      run.left--;
+    }
+  }
+  t.runs = t.runs.filter(r => r.left > 0);
 }
 
 // For each particle, the items (faces of `per` corners, or render vertices) that use it.
@@ -195,7 +401,32 @@ export function moveTightsPinch(t, target) {
 
 export function releaseTights(t) {
   if (t.sim) releaseGrab(t.sim.cloth);
+  if (t.pinch && t.pinch.firstQuad !== undefined) {
+    dropLoosePieces(t);
+    startLadders(t, t.pinch.firstQuad);
+  }
   t.pinch = null;
+}
+
+// A piece torn right out falls away: any awake fabric no longer joined, through unbroken knit,
+// to the pinned rim of the awake region (and so to the rest of the tights) is removed.
+function dropLoosePieces(t) {
+  if (!t.sim) return;
+  const { cloth, ids, local } = t.sim, nbr = new Map();
+  const link = (a, b) => { if (!nbr.has(a)) nbr.set(a, []); nbr.get(a).push(b); };
+  for (let e = 0; e < t.edges.length / 2; e++) {
+    if (t.broken[e]) continue;
+    const a = t.edges[e * 2], b = t.edges[e * 2 + 1];
+    if (local[a] >= 0 || local[b] >= 0) { link(a, b); link(b, a); }
+  }
+  for (let s2 = 0; s2 < t.seamPairs.length; s2 += 2) { link(t.seamPairs[s2], t.seamPairs[s2 + 1]); link(t.seamPairs[s2 + 1], t.seamPairs[s2]); }
+  const joined = new Set(), stack = [];
+  for (let j = 0; j < ids.length; j++) if (cloth.w[j] === 0) { joined.add(ids[j]); stack.push(ids[j]); }
+  while (stack.length) for (const k of nbr.get(stack.pop()) || []) if (!joined.has(k) && local[k] >= 0) { joined.add(k); stack.push(k); }
+  for (const i of ids) {
+    if (joined.has(i)) continue;
+    for (let q = t.facesOf.start[i]; q < t.facesOf.start[i + 1]; q++) tearFace(t, t.facesOf.list[q]);
+  }
 }
 
 // Build a small cloth from the awake particles; the ones on its rim stay pinned at rest.
@@ -204,11 +435,12 @@ function buildSim(t) {
   for (let i = 0; i < t.n; i++) if (t.active[i]) { local[i] = ids.length; ids.push(i); }
   const m = ids.length, rest = new Float32Array(m * 3), w = new Float32Array(m).fill(1);
   ids.forEach((i, j) => rest.set(t.rest.subarray(i * 3, i * 3 + 3), j * 3));
-  const pairs = [];
+  const pairs = [], knit = [], constraintOf = new Int32Array(t.edges.length / 2).fill(-1);
   const E = t.edges;
   for (let e = 0; e < E.length; e += 2) {
+    if (t.broken[e / 2]) continue;                                  // torn knit holds nothing
     const a = local[E[e]], b = local[E[e + 1]];
-    if (a >= 0 && b >= 0) pairs.push(a, b);
+    if (a >= 0 && b >= 0) { constraintOf[e / 2] = knit.length; knit.push(e / 2); pairs.push(a, b); }
     else if (a >= 0) w[a] = 0;
     else if (b >= 0) w[b] = 0;
   }
@@ -231,7 +463,7 @@ function buildSim(t) {
       if (!touched[f]) { touched[f] = 1; faceIds.push(f); }
     }
   }
-  t.sim = { cloth, ids: Uint32Array.from(ids), local, faces: Uint32Array.from(faceIds) };
+  t.sim = { cloth, ids: Uint32Array.from(ids), local, faces: Uint32Array.from(faceIds), knit: Int32Array.from(knit), constraintOf };
 }
 
 // Copy the small cloth back into the full tights.
@@ -250,7 +482,9 @@ function refresh(t) {
   const acc = t.sim.acc || (t.sim.acc = new Float64Array(m * 5));   // ratio sum, count, normal xyz
   acc.fill(0);
   for (let k = 0; k < faces.length; k++) {
-    const f = faces[k], a = F[f * 3] * 3, b = F[f * 3 + 1] * 3, c = F[f * 3 + 2] * 3;
+    const f = faces[k];
+    if (t.torn[f]) continue;
+    const a = F[f * 3] * 3, b = F[f * 3 + 1] * 3, c = F[f * 3 + 2] * 3;
     const ux = X[b] - X[a], uy = X[b + 1] - X[a + 1], uz = X[b + 2] - X[a + 2];
     const vx = X[c] - X[a], vy = X[c + 1] - X[a + 1], vz = X[c + 2] - X[a + 2];
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
@@ -308,6 +542,7 @@ function keepOffSkin(t, c) {
 }
 
 export function stepTights(t, dt, body) {
+  if (t.runs.length) advanceRuns(t, dt);
   if (!t.sim) return false;
   const { cloth } = t.sim, p = t.pinch;
   if (p) {
@@ -324,6 +559,7 @@ export function stepTights(t, dt, body) {
   }
   t.sim.opts ||= { substeps: 4, strainPasses: 4, gravity: [0, 0, 0], damping: DAMPING, collide: c => keepOffSkin(t, c) };
   stepCloth(cloth, dt, t.sim.opts);
+  if (t.rips && t.pinch) tearOverstretched(t);
   syncBack(t);
   refresh(t);
   if (!t.pinch) {

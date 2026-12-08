@@ -39,7 +39,7 @@ export const DEFAULTS = {
   wind: { strength: 1 },
   quality: 'auto',
   start: {
-    legwear: { style: 'Tights', denier: 20, color: '#16161a' },
+    legwear: { style: 'Tights', denier: 20, color: '#16161a', rips: true },
     bottom: { style: 'Pleated skirt', pattern: 'Navy plaid', color: '#1d2742', length: 'Short' },
     skin: { tone: '#f1d2c0' },
   },

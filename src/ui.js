@@ -54,6 +54,7 @@ export function createWardrobe(els, config, outfit, onChange) {
       for (const s of LEGWEAR_STYLES) styles.push(button('opt', s === 'None' ? 'Bare legs' : s, leg.style === s, () => change({ legwear: { ...leg, style: s } }), { 'data-style': s }));
       if (leg.style === 'Tights') {
         for (const d of config.tights.thicknesses) extra.push(button('opt', `${d}D`, leg.denier === d, () => change({ legwear: { ...leg, denier: d } }), { 'aria-label': `${d} denier` }));
+        extra.push(button('opt', 'Rips', leg.rips, () => change({ legwear: { ...leg, rips: !leg.rips } }), { 'aria-label': 'Tights can rip', 'data-rips': '' }));
         for (const c of config.tights.colors) {
           const b = button('sw', '', leg.color === c.hex, () => change({ legwear: { ...leg, color: c.hex } }), { 'aria-label': c.name, title: c.name });
           b.style.background = c.hex;

@@ -4,6 +4,7 @@ import { buildBody } from '../src/body.js';
 import {
   tightsCoverage, stretchedCoverage, grazingCoverage,
   buildTights, pinchTights, moveTightsPinch, releaseTights, stepTights, MAX_PULL,
+  setTightsRips, mendTights, liveIndices, tornShade, ladderShade,
 } from '../src/tights.js';
 
 const DT = 1 / 60;
@@ -210,4 +211,136 @@ test('pulling in any direction never folds the fabric over on itself', () => {
       assert.equal(foldedFaces(t), 0, `${at}, pulling at ${k * 45}°`);
     }
   }
+});
+
+
+// ---- ripping ----
+const tornCount = t => t.torn.reduce((s, v) => s + v, 0);
+// Height range covered by torn faces.
+function tornSpan(t) {
+  let lo = Infinity, hi = -Infinity;
+  for (let f = 0; f < t.torn.length; f++) {
+    if (!t.torn[f]) continue;
+    const y = (t.rest[t.faces[f * 3] * 3 + 1] + t.rest[t.faces[f * 3 + 1] * 3 + 1] + t.rest[t.faces[f * 3 + 2] * 3 + 1]) / 3;
+    lo = Math.min(lo, y); hi = Math.max(hi, y);
+  }
+  return [lo, hi];
+}
+
+test('render triangle f is drawn from the corners of face f', () => {
+  const t = buildTights(body);
+  for (let f = 0; f < t.faces.length / 3; f++) {
+    for (let c = 0; c < 3; c++) assert.equal(t.toParticle[t.indices[f * 3 + c]], t.faces[f * 3 + c]);
+  }
+});
+
+test('with ripping off, even a hard pull never tears', () => {
+  const t = buildTights(body);
+  pull(t, outerThigh(t), [1, 0, 0], 0.3, 40);
+  assert.equal(tornCount(t), 0);
+});
+
+test('with ripping on, a gentle 3 cm pull stretches without tearing', () => {
+  const t = buildTights(body);
+  setTightsRips(t, true);
+  pull(t, outerThigh(t), [1, 0, 0], 0.03, 40);
+  assert.equal(tornCount(t), 0);
+});
+
+test('with ripping on, a hard pull tears a hole that stays after letting go', () => {
+  const t = buildTights(body, { seed: 1 });
+  setTightsRips(t, true);
+  pull(t, outerThigh(t), [1, 0, 0], 0.3, 40);
+  assert.ok(tornCount(t) > 0, 'nothing tore');
+  assert.ok(t.x.every(Number.isFinite));
+  releaseTights(t);
+  for (let f = 0; f < 150; f++) stepTights(t, DT, body);
+  assert.ok(tornCount(t) > 0, 'the hole closed up');
+  assert.equal(liveIndices(t).length, t.indices.length - tornCount(t) * 3);
+});
+
+// Height range covered by laddered quads.
+function ladderSpan(t) {
+  let lo = Infinity, hi = -Infinity;
+  for (let q = 0; q < t.laddered.length; q++) {
+    if (!t.laddered[q]) continue;
+    const y = t.rest[t.faces[q * 6] * 3 + 1];
+    lo = Math.min(lo, y); hi = Math.max(hi, y);
+  }
+  return [lo, hi];
+}
+
+test('letting go of a torn pinch sets off a ladder that runs along the leg, then stops', () => {
+  const t = buildTights(body, { seed: 3 });
+  setTightsRips(t, true);
+  const from = outerThigh(t);
+  pinchTights(t, from);
+  for (let f = 1; f <= 60 && tornCount(t) === 0; f++) {
+    moveTightsPinch(t, [from[0] + 0.3 * Math.min(1, f / 10), from[1], from[2]]);
+    stepTights(t, DT, body);
+  }
+  releaseTights(t);
+  for (let f = 0; f < 240; f++) stepTights(t, DT, body);
+  const [lo, hi] = ladderSpan(t);
+  assert.ok(hi - lo >= 0.05, `ladder from ${lo.toFixed(3)} to ${hi.toFixed(3)} m`);
+  assert.equal(t.runs.length, 0, 'the ladder is still running after 4 s');
+  assert.ok(hi < t.topY - 0.025, 'it ran into the waistband');
+  // drawn as a thin stripe down the middle of its column
+  const shade = ladderShade(t, new Float32Array(t.toParticle.length * 2));
+  assert.ok(shade.some((v, i) => i % 2 === 1 && v === 1));
+});
+
+test('a new pair mends every tear', () => {
+  const t = buildTights(body, { seed: 1 });
+  setTightsRips(t, true);
+  pull(t, outerThigh(t), [1, 0, 0], 0.3, 40);
+  releaseTights(t);
+  mendTights(t);
+  assert.equal(tornCount(t), 0);
+  assert.equal(t.broken.reduce((s, v) => s + v, 0), 0);
+  assert.equal(t.runs.length, 0);
+  assert.equal(t.laddered.reduce((s, v) => s + v, 0), 0);
+  assert.equal(liveIndices(t).length, t.indices.length);
+});
+
+test('round a hole the knit fades to its edge, so holes have soft, rounded edges and no stray bits', () => {
+  const t = buildTights(body, { seed: 1 });
+  setTightsRips(t, true);
+  const from = outerThigh(t);
+  pull(t, from, [1, 0, 0], 0.3, 40);
+  const shade = tornShade(t, new Float32Array(t.toParticle.length));
+  let edge = 0, inside = 0, far = 0;
+  for (let rv = 0; rv < shade.length; rv++) {
+    const p = t.toParticle[rv], d = Math.hypot(...[0, 1, 2].map(c => t.rest[p * 3 + c] - from[c]));
+    if (shade[rv] > 0 && shade[rv] < 1) edge++;
+    if (shade[rv] === 1) inside++;
+    if (d > 0.2) far = Math.max(far, shade[rv]);
+  }
+  assert.ok(edge > 0 && inside > 0, `${edge} edge and ${inside} inside vertices`);
+  assert.equal(far, 0);
+  mendTights(t);
+  assert.ok(tornShade(t, shade).every(v => v === 0));
+});
+
+test('a piece torn right out does not hang in the hole after letting go', () => {
+  const t = buildTights(body, { seed: 1 });
+  setTightsRips(t, true);
+  pull(t, outerThigh(t), [1, 0, 0], 0.3, 60);
+  releaseTights(t);
+  for (let f = 0; f < 120; f++) stepTights(t, DT, body);
+  // everything still drawn must hang together with the rest of the tights through unbroken knit
+  const nbr = Array.from({ length: t.n }, () => []);
+  for (let e = 0; e < t.edges.length / 2; e++) {
+    if (t.broken[e]) continue;
+    nbr[t.edges[e * 2]].push(t.edges[e * 2 + 1]); nbr[t.edges[e * 2 + 1]].push(t.edges[e * 2]);
+  }
+  for (let s2 = 0; s2 < t.seamPairs.length; s2 += 2) { nbr[t.seamPairs[s2]].push(t.seamPairs[s2 + 1]); nbr[t.seamPairs[s2 + 1]].push(t.seamPairs[s2]); }
+  const seen = new Uint8Array(t.n), stack = [0];
+  seen[0] = 1;
+  while (stack.length) for (const j of nbr[stack.pop()]) if (!seen[j]) { seen[j] = 1; stack.push(j); }
+  let loose = 0;
+  for (let f = 0; f < t.torn.length; f++) {
+    if (!t.torn[f] && !seen[t.faces[f * 3]] && !seen[t.faces[f * 3 + 1]] && !seen[t.faces[f * 3 + 2]]) loose++;
+  }
+  assert.equal(loose, 0, `${loose} loose faces left in the hole`);
 });

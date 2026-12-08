@@ -32,6 +32,7 @@ export function normalizeOutfit(raw, config) {
       style: pick(LEGWEAR_STYLES, leg.style, LEGWEAR_STYLES[0]),
       denier: nearest(config.tights.thicknesses, leg.denier, startDenier),
       color: pick(tightsHex, leg.color, tightsHex[0]),
+      rips: typeof leg.rips === 'boolean' ? leg.rips : !(start.legwear && start.legwear.rips === false),
     },
     bottom: {
       style: pick(BOTTOM_STYLES, bot.style, BOTTOM_STYLES[0]),

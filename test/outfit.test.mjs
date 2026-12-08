@@ -107,3 +107,9 @@ test('a skirt or dress is Short, Medium or Long, and a missing or odd length fal
   const rand = mulberry32(7);
   for (let k = 0; k < 20; k++) assert.ok(LENGTHS.includes(randomOutfit(cfg, rand).bottom.length));
 });
+
+test('tights can rip unless switched off, and an odd value falls back to on', () => {
+  assert.equal(cfg.start.legwear.rips, true);
+  assert.equal(normalizeOutfit({ legwear: { style: 'Tights', rips: false } }, cfg).legwear.rips, false);
+  assert.equal(normalizeOutfit({ legwear: { style: 'Tights', rips: 'yes' } }, cfg).legwear.rips, true);
+});

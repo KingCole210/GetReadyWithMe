@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { readConfig } from './config.js';
 import { loadOutfit, saveOutfit, randomOutfit } from './outfit.js';
 import { buildBody } from './body.js';
-import { buildTights, stepTights, pinchTights, moveTightsPinch, releaseTights } from './tights.js';
+import { buildTights, stepTights, pinchTights, moveTightsPinch, releaseTights, setTightsRips, mendTights, liveIndices, tornShade, ladderShade } from './tights.js';
 import { buildBriefs } from './briefs.js';
 import { buildSkirt, stepSkirt, grabSkirt, moveSkirtGrab, releaseSkirt, hemProfile } from './skirt.js';
 import { createRig, cutHidden } from './camera.js';
@@ -90,7 +90,7 @@ function start() {
   const tights = buildTights(body, { stretchiness: config.tights.stretchiness, topY: tightsTop, lift: briefsCut.lift });
   const tightsMat = makeTightsMaterial({ color: outfit.legwear.color, denier: outfit.legwear.denier, top: tightsTop });
   const tightsMesh = new THREE.Mesh(
-    geometry({ ...tights, uvs: null }, { metric: [tights.metric, 2], stretch: [tights.renderStretch, 1] }, true),
+    geometry({ ...tights, uvs: null }, { metric: [tights.metric, 2], stretch: [tights.renderStretch, 1], torn: [new Float32Array(tights.toParticle.length), 1], ladder: [new Float32Array(tights.toParticle.length * 2), 2] }, true),
     tightsMat,
   );
   tightsMesh.renderOrder = 2;
@@ -136,6 +136,10 @@ function start() {
   // ---- the outfit ----
   function wear(look) {
     endGrab();
+    const was = outfit.legwear, now = look.legwear;
+    // A different pair (style, thickness or colour) starts whole; switching ripping off keeps the holes.
+    if (was.style !== now.style || was.denier !== now.denier || was.color !== now.color) mendTights(tights);
+    setTightsRips(tights, now.rips);
     outfit = look;
     tightsMesh.visible = look.legwear.style === 'Tights';
     setTightsLook(tightsMat, look.legwear);
@@ -152,7 +156,11 @@ function start() {
     { tabs: $('tabs'), styles: $('styles'), extra: $('extra'), extraLabel: $('extraLabel'), swatches: $('swatches') },
     config, outfit, wear,
   );
-  $('random').addEventListener('click', () => { const look = randomOutfit(config); wear(look); wardrobe.set(look); });
+  $('random').addEventListener('click', () => {
+    const look = randomOutfit(config);
+    look.legwear.rips = outfit.legwear.rips;          // Random changes clothes, not settings
+    wear(look); wardrobe.set(look);
+  });
   $('wind').addEventListener('click', () => {
     state.wind = !state.wind;
     state.windStart = state.time;
@@ -270,6 +278,14 @@ function start() {
       g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = g.attributes.stretch.needsUpdate = true;
       tights.renderDirty = false;
     }
+    if (tights.tornDirty) {                          // holes and ladders: draw only what's left
+      const g = tightsMesh.geometry;
+      g.setIndex(new THREE.BufferAttribute(liveIndices(tights), 1));
+      tornShade(tights, g.attributes.torn.array);
+      ladderShade(tights, g.attributes.ladder.array);
+      g.attributes.torn.needsUpdate = g.attributes.ladder.needsUpdate = true;
+      tights.tornDirty = false;
+    }
     stage.resize();
     rig.update(dt);
     rig.apply(stage.camera, stage.aspect);
@@ -290,6 +306,7 @@ function start() {
     outfit: () => JSON.parse(JSON.stringify(outfit)),
     grabbing: () => !!state.grab,
     tightsActive: () => !!tights.sim,
+    tornFaces: () => tights.torn.reduce((n, v) => n + v, 0),
     skirtVisible: () => outfit.bottom.style === 'Pleated skirt' && !!wearing().mesh?.visible,
     dressVisible: () => outfit.bottom.style === 'Pleated dress' && !!wearing().mesh?.visible,
     hemHeight() {
