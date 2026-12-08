@@ -6,5 +6,10 @@
     "test": "node --test \"test/*.test.mjs\"",
     "build": "node build.mjs",
     "smoke": "node test/smoke.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.63.0",
+    "three": "^0.180.0"
   }
 }

@@ -1,0 +1,63 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { PerspectiveCamera } from 'three';
+import { createRig, cutHidden } from '../src/camera.js';
+
+const ASPECTS = [0.46, 1.0, 1.6, 2.2];
+const deg = d => (d * Math.PI) / 180;
+
+test('the cut stays hidden at every aspect, elevation limit and zoom', () => {
+  for (const aspect of ASPECTS) {
+    for (const elev of [-90, -8, 0, 22, 90]) {
+      for (const zoom of [0.01, 1, 100]) {
+        const rig = createRig(), cam = new PerspectiveCamera();
+        rig.elevation = deg(elev);
+        rig.zoom(zoom);
+        rig.apply(cam, aspect);
+        assert.ok(cutHidden(cam, rig.cutY, rig.cutRadius), `aspect ${aspect}, elevation ${elev}, zoom ${zoom}`);
+      }
+    }
+  }
+});
+
+test('panning up as far as possible still hides the cut', () => {
+  for (const aspect of ASPECTS) {
+    const rig = createRig(), cam = new PerspectiveCamera();
+    for (let i = 0; i < 50; i++) rig.pan(0, 400);
+    rig.apply(cam, aspect);
+    assert.ok(cutHidden(cam, rig.cutY, rig.cutRadius), `aspect ${aspect}`);
+  }
+});
+
+test('elevation stays between -8 and 22 degrees', () => {
+  const rig = createRig();
+  rig.orbit(0, 100000);
+  assert.ok(Math.abs(rig.elevation - deg(22)) < 1e-9 || Math.abs(rig.elevation - deg(-8)) < 1e-9);
+  rig.orbit(0, -200000);
+  assert.ok(rig.elevation >= deg(-8) - 1e-9 && rig.elevation <= deg(22) + 1e-9);
+});
+
+test('the default view shows the whole legs on a phone', () => {
+  const rig = createRig(), cam = new PerspectiveCamera();
+  rig.apply(cam, 0.46);
+  const foot = new (cam.position.constructor)(0.1, 0.01, 0.1).project(cam);
+  assert.ok(foot.y > -1 && foot.y < 1 && Math.abs(foot.x) < 1, `foot at ${foot.x.toFixed(2)}, ${foot.y.toFixed(2)}`);
+});
+
+test('the side view is reached within a second', () => {
+  const rig = createRig();
+  rig.setView('side');
+  for (let t = 0; t < 1; t += 1 / 60) rig.update(1 / 60);
+  assert.ok(Math.abs(rig.azimuth - Math.PI / 2) < deg(1), `azimuth ${rig.azimuth}`);
+  rig.setView('front');
+  for (let t = 0; t < 1; t += 1 / 60) rig.update(1 / 60);
+  assert.ok(Math.abs(rig.azimuth) < deg(1), `azimuth ${rig.azimuth}`);
+});
+
+test('zoom stays between close-up and the whole figure', () => {
+  const rig = createRig();
+  rig.zoom(0.001);
+  assert.ok(Math.abs(rig.distance - 0.55) < 1e-9);
+  rig.zoom(1000);
+  assert.ok(rig.distance <= rig.maxDistance + 1e-9);
+});
