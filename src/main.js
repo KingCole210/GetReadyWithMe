@@ -4,6 +4,7 @@ import { readConfig } from './config.js';
 import { loadOutfit, saveOutfit, randomOutfit } from './outfit.js';
 import { buildBody } from './body.js';
 import { buildTights, stepTights, pinchTights, moveTightsPinch, releaseTights } from './tights.js';
+import { buildBriefs } from './briefs.js';
 import { buildSkirt, stepSkirt, grabSkirt, moveSkirtGrab, releaseSkirt, hemProfile } from './skirt.js';
 import { createRig, cutHidden } from './camera.js';
 import { createGestures } from './gestures.js';
@@ -11,7 +12,7 @@ import { fixedSteps } from './loop.js';
 import { createStage } from './stage.js';
 import { createWardrobe } from './ui.js';
 import {
-  makeSkinMaterial, makeBriefsMaterial, makeTightsMaterial, makeSkirtMaterial, setTightsLook, setSkirtLook, underSkirt,
+  makeSkinMaterial, makeBriefsMaterial, makeBindingMaterial, makeTightsMaterial, makeSkirtMaterial, setTightsLook, setSkirtLook, underSkirt,
 } from './materials.js';
 
 const $ = id => document.getElementById(id);
@@ -79,15 +80,14 @@ function start() {
   bodyMesh.castShadow = true;
   stage.scene.add(bodyMesh);
 
-  const briefsTop = body.landmarks.briefsTop;
-  const briefs = new THREE.Mesh(
-    geometry({ ...layer(body, 0.0008, body.crotchY - 0.03, briefsTop + 0.01), uvs: null }),
-    makeBriefsMaterial(config.briefsColor, { crotchY: body.crotchY, top: briefsTop }),
-  );
-  stage.scene.add(briefs);
+  // Underwear, always on: briefs cut and fitted as their own garment, with elastic bindings.
+  const briefsCut = buildBriefs(body);
+  const briefs = new THREE.Mesh(geometry(briefsCut), makeBriefsMaterial(config.briefsColor));
+  const binding = new THREE.Mesh(geometry({ ...briefsCut.edge, uvs: null }), makeBindingMaterial(config.briefsColor));
+  stage.scene.add(briefs, binding);
 
   const tightsTop = 0.99 + (body.cutY - 1.1);
-  const tights = buildTights(body, { stretchiness: config.tights.stretchiness, topY: tightsTop });
+  const tights = buildTights(body, { stretchiness: config.tights.stretchiness, topY: tightsTop, lift: briefsCut.lift });
   const tightsMat = makeTightsMaterial({ color: outfit.legwear.color, denier: outfit.legwear.denier, top: tightsTop });
   const tightsMesh = new THREE.Mesh(
     geometry({ ...tights, uvs: null }, { metric: [tights.metric, 2], stretch: [tights.renderStretch, 1] }, true),

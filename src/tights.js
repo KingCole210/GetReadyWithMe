@@ -24,7 +24,7 @@ const triArea = (p, a, b, c) => {
   return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
 };
 
-export function buildTights(body, { thickness = 0.0016, topY = 0.99, stretchiness = 1 } = {}) {
+export function buildTights(body, { thickness = 0.0016, topY = 0.99, stretchiness = 1, lift = null } = {}) {
   const N = body.segments, N1 = N + 1, No = body.outer, bp = body.positions, bn = body.normals;
   const particleOf = new Int32Array(body.positions.length / 3).fill(-1);
   const bodyVertex = [];
@@ -47,7 +47,7 @@ export function buildTights(body, { thickness = 0.0016, topY = 0.99, stretchines
   for (let p = 0; p < n; p++) {
     const v = bodyVertex[p], k = v % N;
     const wall = Math.abs(bp[v * 3]) < 1e-9 && k > No;           // hidden midline wall: stays put
-    const off = wall ? 0 : thickness;
+    const off = wall ? 0 : thickness + (lift ? lift[v] : 0);      // `lift`: pass over the briefs
     for (let c = 0; c < 3; c++) {
       rest[p * 3 + c] = bp[v * 3 + c] + bn[v * 3 + c] * off;
       restNormals[p * 3 + c] = bn[v * 3 + c];

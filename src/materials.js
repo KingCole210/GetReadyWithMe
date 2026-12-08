@@ -87,6 +87,24 @@ function twillNormal() {
   return twillCache;
 }
 
+// Single jersey: columns of V-shaped knit loops, as on cotton underwear.
+let jerseyCache = null;
+function jerseyNormal() {
+  if (jerseyCache) return jerseyCache;
+  const S = 64, h = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const u = (x / S) * 4, col = u - Math.floor(u) - 0.5;           // four loop columns per tile
+      const v = (y / S) * 6 + Math.abs(col) * 1.2;                     // six courses, bent into a V
+      const ridge = Math.exp(-Math.pow(v - Math.floor(v) - 0.5, 2) * 18);
+      h[y * S + x] = ridge * (1 - 0.6 * Math.pow(Math.abs(col) * 2, 6));   // dips between columns
+    }
+  }
+  jerseyCache = dataTexture(S, normalsFrom(h, S, 1.1));
+  jerseyCache.repeat.set(1 / 0.004, 1 / 0.004);     // loops about 1 mm wide
+  return jerseyCache;
+}
+
 // A tartan: warp and weft threads in the sett's colours, woven 2/2 twill, mirrored repeat.
 const plaidCache = new Map();
 export function plaidTexture(plaid) {
@@ -178,25 +196,21 @@ export function makeSkinMaterial(tone) {
   return m;
 }
 
-export function makeBriefsMaterial(color, { crotchY, top }) {
+// Briefs: soft cotton-modal jersey with a little sheen. The garment is cut to shape, so there
+// is no mask here; the edges are separate elastic bindings (makeBindingMaterial).
+export function makeBriefsMaterial(color) {
   const m = new THREE.MeshPhysicalMaterial({
-    color, roughness: 0.8, sheen: 0.5, sheenRoughness: 0.6, sheenColor: lighten(color, 0.35),
-    normalMap: twillNormal(), normalScale: new THREE.Vector2(0.15, 0.15),
+    color, roughness: 0.72, sheen: 0.6, sheenRoughness: 0.5, sheenColor: lighten(color, 0.35),
+    normalMap: jerseyNormal(), normalScale: new THREE.Vector2(0.35, 0.35),
   });
-  m.onBeforeCompile = shader => {
-    shader.uniforms.uCrotch = { value: crotchY };
-    shader.uniforms.uTop = { value: top };
-    shadeUnderSkirt(shader);
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uCrotch;\nuniform float uTop;')
-      .replace('#include <map_fragment>', `#include <map_fragment>
-        float ax = abs(vWorld.x);
-        float front = smoothstep(-0.03, 0.03, vWorld.z);
-        float lower = uCrotch - 0.004 + mix(0.028, 0.085, front) * smoothstep(0.02, 0.17, ax);
-        if (vWorld.y < lower || vWorld.y > uTop) discard;
-        float edge = min(vWorld.y - lower, uTop - vWorld.y);
-        diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.0, 0.007, edge));`);
-  };
+  m.onBeforeCompile = shader => shadeUnderSkirt(shader);
+  return m;
+}
+export function makeBindingMaterial(color) {
+  const m = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(color).multiplyScalar(0.92), roughness: 0.55, sheen: 0.8, sheenRoughness: 0.4, sheenColor: lighten(color, 0.45),
+  });
+  m.onBeforeCompile = shader => shadeUnderSkirt(shader);
   return m;
 }
 
