@@ -61,10 +61,10 @@ export function skinTextures() {
   const height = new Float32Array(S * S);
   for (let i = 0; i < height.length; i++) height[i] = fine[i] * 0.6 + mid[i] * 0.4 - (fine[i] > 0.78 ? (fine[i] - 0.78) * 2.5 : 0);
   const normalMap = dataTexture(S, normalsFrom(height, S, 1.4));
-  // gentle blotchy variation for colour and roughness
+  // a faint, even variation in colour (any stronger reads as blotchy skin) and roughness
   const tint = dataTexture(S, data => {
     for (let i = 0; i < S * S; i++) {
-      const v = 0.94 + broad[i] * 0.07 + mid[i] * 0.03;
+      const v = 0.975 + broad[i] * 0.03 + mid[i] * 0.012;
       data[i * 4] = Math.min(255, v * 255); data[i * 4 + 1] = Math.min(255, (v - 0.015) * 255);
       data[i * 4 + 2] = Math.min(255, (v - 0.02) * 255); data[i * 4 + 3] = 255;
     }

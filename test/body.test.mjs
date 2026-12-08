@@ -186,3 +186,32 @@ test('the ankle bones stand out, the inner one higher than the outer', () => {
   const innerAbove = Math.min(...above.map(p => p[0])), outerAbove = Math.max(...above.map(p => p[0]));
   assert.ok(innerAbove - inner[0] > 0.004 && outer[0] - outerAbove > 0.004, 'both bones stand out from the leg above');
 });
+
+test('her bottom is rounded, not flat: the cheeks stand well behind the thighs, with a hollow between them', () => {
+  const ring = y => {
+    const p = leftRingAt(body, y), pts = [];
+    for (let k = 0; k < p.length; k += 2) pts.push([p[k], p[k + 1]]);
+    return pts;
+  };
+  const cheek = Math.min(...ring(0.85).filter(([x]) => x > 0.05 && x < 0.14).map(([, z]) => z));
+  const middle = Math.min(...ring(0.85).filter(([x]) => x < 0.004).map(([, z]) => z));
+  const thigh = Math.min(...ring(0.74).map(([, z]) => z));
+  assert.ok(thigh - cheek > 0.025, `cheek ${((thigh - cheek) * 100).toFixed(1)} cm behind the thigh`);
+  assert.ok(middle - cheek > 0.018, `hollow ${((middle - cheek) * 100).toFixed(1)} cm deep`);
+});
+
+test('a crease runs under each cheek where her bottom meets the thigh', () => {
+  // Deepest point of the back of the left leg, a hand's width out from the middle, ring by ring.
+  const r = body.rings[0], depth = [];
+  for (let i = 0; i < r.y.length; i++) {
+    if (r.y[i] < 0.74 || r.y[i] > 0.83) continue;
+    let z = 0;
+    for (let k = 0; k < N; k++) { const x = r.poly[(i * N + k) * 2]; if (x > 0.05 && x < 0.09) z = Math.min(z, r.poly[(i * N + k) * 2 + 1]); }
+    depth.push([r.y[i], z]);
+  }
+  depth.sort((a, b) => a[0] - b[0]);
+  // the surface dips in at the crease: some ring sits at least 4 mm shallower than its neighbours' average
+  let best = 0;
+  for (let i = 1; i + 1 < depth.length; i++) best = Math.max(best, depth[i][1] - (depth[i - 1][1] + depth[i + 1][1]) / 2);
+  assert.ok(best > 0.004, `crease ${(best * 1000).toFixed(1)} mm deep`);
+});

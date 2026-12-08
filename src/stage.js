@@ -43,6 +43,14 @@ export function createStage(canvas, quality) {
   const rim = new THREE.DirectionalLight(0xdce8ff, 1.5);
   rim.position.set(1.9, 1.7, -2.3);
   scene.add(rim);
+  // The lights turn with the camera, like a photographer walking round her with the softbox,
+  // so whichever side you look from is lit and shaded, never flat and backlit.
+  const keyBase = key.position.clone(), rimBase = rim.position.clone();
+  function follow(camera) {
+    const a = Math.atan2(camera.position.x, camera.position.z), c = Math.cos(a), s = Math.sin(a);
+    key.position.set(keyBase.x * c + keyBase.z * s, keyBase.y, -keyBase.x * s + keyBase.z * c);
+    rim.position.set(rimBase.x * c + rimBase.z * s, rimBase.y, -rimBase.x * s + rimBase.z * c);
+  }
   scene.add(new THREE.HemisphereLight(0xe8f0f0, 0x4a3d36, 0.35));
 
   // The floor shows shadows only, fading out before the edge of the paper.
@@ -79,7 +87,7 @@ export function createStage(canvas, quality) {
     return true;
   }
   return {
-    renderer, scene, camera, resize,
+    renderer, scene, camera, resize, follow,
     get aspect() { return height ? width / height : 1; },
     render: () => renderer.render(scene, camera),
   };

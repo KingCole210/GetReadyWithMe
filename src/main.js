@@ -273,6 +273,7 @@ function start() {
     stage.resize();
     rig.update(dt);
     rig.apply(stage.camera, stage.aspect);
+    stage.follow(stage.camera);
     stage.render();
     state.frameMs = state.frameMs * 0.9 + (performance.now() - t0) * 0.1;
     if (!state.ready) { state.ready = true; $('loading').hidden = true; }

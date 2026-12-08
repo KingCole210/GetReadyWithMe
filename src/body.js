@@ -29,14 +29,14 @@ const PELVIS = [
   [0.68, 0.162, 0.084, 0.078, 0.000, 0.000],
   [0.72, 0.166, 0.084, 0.080, 0.000, 0.000],
   [0.76, 0.170, 0.083, 0.084, 0.004, 0.004],
-  [0.79, 0.174, 0.082, 0.090, 0.010, 0.010],
-  [0.82, 0.178, 0.082, 0.098, 0.015, 0.013],
-  [0.85, 0.180, 0.083, 0.104, 0.017, 0.014],
-  [0.87, 0.180, 0.084, 0.106, 0.016, 0.013],
-  [0.91, 0.172, 0.086, 0.103, 0.010, 0.010],
-  [0.95, 0.160, 0.088, 0.094, 0.004, 0.006],
-  [0.99, 0.147, 0.091, 0.086, 0.000, 0.004],
-  [1.03, 0.137, 0.093, 0.080, 0.000, 0.003],
+  [0.79, 0.174, 0.082, 0.090, 0.012, 0.010],
+  [0.82, 0.178, 0.082, 0.098, 0.028, 0.017],
+  [0.85, 0.180, 0.083, 0.104, 0.034, 0.019],
+  [0.87, 0.180, 0.084, 0.106, 0.031, 0.018],
+  [0.91, 0.172, 0.086, 0.101, 0.018, 0.012],
+  [0.95, 0.160, 0.088, 0.091, 0.006, 0.006],
+  [0.99, 0.147, 0.091, 0.083, 0.000, 0.004],
+  [1.03, 0.137, 0.093, 0.077, 0.000, 0.003],
   [1.07, 0.132, 0.091, 0.077, 0.000, 0.003],
   [1.10, 0.131, 0.089, 0.076, 0.000, 0.003],
 ];
@@ -153,7 +153,7 @@ export function buildBody(shape = {}, { segments = 64, ringStep = 0.01 } = {}) {
     const [a0, f, b, g0, cl] = T.pel.map(fn => fn(ty));
     const a = a0 * hips, g = g0 * hips, bb = b * (1 + (hips - 1) * 0.5);
     const front = th => f - 0.004 * gauss((ty - 1.02) / 0.007) * gauss((th - PI / 2) / 0.06);
-    const back = th => bb + g * gauss((th + 1.0) / 0.45) - cl * gauss((th + PI / 2) / 0.12);
+    const back = th => bb + g * gauss((th + 1.22) / 0.42) - cl * gauss((th + PI / 2) / 0.12);   // fullness centred on each cheek
     if (k <= No) {
       const th = PI / 2 - PI * (k / No), ct = Math.cos(th), st = Math.sin(th);
       out[0] = k === 0 || k === No ? 0 : Math.pow(Math.abs(ct), 2 / 2.4) * a;
@@ -173,8 +173,14 @@ export function buildBody(shape = {}, { segments = 64, ringStep = 0.01 } = {}) {
     for (let k = 0; k < N; k++) {
       if (w < 1) legPoint(ty, k, tmpA);
       if (w > 0) pelvisPoint(ty, k, tmpB);
-      ring[k * 2] = w <= 0 ? tmpA[0] : w >= 1 ? tmpB[0] : lerp(tmpA[0], tmpB[0], w);
-      ring[k * 2 + 1] = w <= 0 ? tmpA[1] : w >= 1 ? tmpB[1] : lerp(tmpA[1], tmpB[1], w);
+      const x = w <= 0 ? tmpA[0] : w >= 1 ? tmpB[0] : lerp(tmpA[0], tmpB[0], w);
+      let z = w <= 0 ? tmpA[1] : w >= 1 ? tmpB[1] : lerp(tmpA[1], tmpB[1], w);
+      // The crease under each cheek, curving up toward the hip, with the fuller underside above it.
+      const dy = y - (crotchY - 0.016 + 0.035 * smoothstep(0.02, 0.13, x));
+      const where = smoothstep(-0.02, -0.06, z) * smoothstep(0.012, 0.035, x) * (1 - smoothstep(0.10, 0.145, x));
+      if (where > 0) z += where * (0.011 * gauss(dy / 0.015) - 0.008 * smoothstep(0, 0.025, dy) * (1 - smoothstep(0.035, 0.08, dy)));
+      ring[k * 2] = x;
+      ring[k * 2 + 1] = z;
     }
     return { ring, pelvis: w >= 1 };
   }
