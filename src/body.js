@@ -261,7 +261,7 @@ export function buildBody(shape = {}, { segments = 64, ringStep = 0.01 } = {}) {
   // Render arrays: the seam column is duplicated so texture coordinates wrap cleanly.
   const N1 = N + 1;
   const rPos = new Float32Array(ringCount * N1 * 3), rNrm = new Float32Array(rPos.length);
-  const rUv = new Float32Array(ringCount * N1 * 2);
+  const rUv = new Float32Array(ringCount * N1 * 2), rMetric = new Float32Array(ringCount * N1 * 2);
   const toRender = new Uint32Array(ringCount * N1);   // render vertex -> closed-topology vertex
   for (let leg = 0; leg < 2; leg++) {
     let dist = 0, pcx = 0, pcy = 0, pcz = 0;
@@ -272,13 +272,20 @@ export function buildBody(shape = {}, { segments = 64, ringStep = 0.01 } = {}) {
       cx /= N; cy /= N; cz /= N;
       if (r > 0) dist += Math.hypot(cx - pcx, cy - pcy, cz - pcz);
       pcx = cx; pcy = cy; pcz = cz;
+      let around = 0;
       for (let k = 0; k <= N; k++) {
         const src = g * N + (k % N), dst = g * N1 + k;
+        if (k > 0) {
+          const q = (g * N + k - 1) * 3;
+          around += Math.hypot(pos[src * 3] - pos[q], pos[src * 3 + 1] - pos[q + 1], pos[src * 3 + 2] - pos[q + 2]);
+        }
         toRender[dst] = src;
         rPos.set(pos.subarray(src * 3, src * 3 + 3), dst * 3);
         rNrm.set(nrm.subarray(src * 3, src * 3 + 3), dst * 3);
         rUv[dst * 2] = leg === 0 ? k / N : 1 - k / N;
         rUv[dst * 2 + 1] = dist;
+        rMetric[dst * 2] = around;          // metres round the ring, for fine skin and knit detail
+        rMetric[dst * 2 + 1] = dist;
       }
     }
   }
@@ -319,7 +326,7 @@ export function buildBody(shape = {}, { segments = 64, ringStep = 0.01 } = {}) {
     normals: nrm,
     indices,
     hiddenIndices: new Uint32Array(hidden),
-    render: { positions: rPos, normals: rNrm, uvs: rUv, indices: new Uint32Array(rTris), toClosed: toRender },
+    render: { positions: rPos, normals: rNrm, uvs: rUv, metric: rMetric, indices: new Uint32Array(rTris), toClosed: toRender },
     rings,
     seamPairs,
     cutY,

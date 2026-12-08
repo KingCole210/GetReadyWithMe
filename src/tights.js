@@ -11,7 +11,7 @@ const ATTACH_COMPLIANCE = 2e-4;        // how firmly the knit clings to skin
 const DAMPING = 8;
 const SLEEP = 0.0003;                  // metres from rest at which a released region sleeps
 
-export const tightsCoverage = denier => 1 - Math.exp(-0.024 * denier);
+export const tightsCoverage = denier => 1 - Math.exp(-0.04 * denier);   // how much of the skin the knit hides
 export const stretchedCoverage = (c, areaRatio) => c / Math.max(1, areaRatio);
 export const grazingCoverage = (c, cosView) => 1 - Math.pow(1 - c, 1 / Math.max(cosView, 0.08));
 
@@ -95,7 +95,7 @@ export function buildTights(body, { thickness = 0.0016, topY = 0.99, stretchines
     }
   });
   const R = toParticle.length;
-  const positions = new Float32Array(R * 3), normals = new Float32Array(R * 3), uvs = new Float32Array(R * 2);
+  const positions = new Float32Array(R * 3), normals = new Float32Array(R * 3), uvs = new Float32Array(R * 2), metric = new Float32Array(R * 2);
   const renderStretch = new Float32Array(R).fill(1);
   for (let rv = 0; rv < R; rv++) {
     const p = toParticle[rv];
@@ -103,7 +103,9 @@ export function buildTights(body, { thickness = 0.0016, topY = 0.99, stretchines
     normals.set(restNormals.subarray(p * 3, p * 3 + 3), rv * 3);
   }
   for (let bri = 0; bri < renderOf.length; bri++) {
-    if (renderOf[bri] >= 0) uvs.set(body.render.uvs.subarray(bri * 2, bri * 2 + 2), renderOf[bri] * 2);
+    if (renderOf[bri] < 0) continue;
+    uvs.set(body.render.uvs.subarray(bri * 2, bri * 2 + 2), renderOf[bri] * 2);
+    metric.set(body.render.metric.subarray(bri * 2, bri * 2 + 2), renderOf[bri] * 2);
   }
   const tris = [];
   for (let i = 0; i < body.render.indices.length; i += 3) {
@@ -119,7 +121,7 @@ export function buildTights(body, { thickness = 0.0016, topY = 0.99, stretchines
     faces, restArea, facesOf, rendersOf,
     bodyVertex: Uint32Array.from(bodyVertex),
     stretch: new Float32Array(n).fill(1),
-    positions, normals, uvs, indices: Uint32Array.from(tris), renderStretch,
+    positions, normals, uvs, metric, indices: Uint32Array.from(tris), renderStretch,
     toParticle: Uint32Array.from(toParticle),
     maxPull: MAX_PULL * stretchiness, maxStrain: 1.5 * stretchiness,
     sim: null, pinch: null, renderDirty: false,

@@ -39,8 +39,9 @@ function pull(t, from, dir, dist, frames = 30) {
 }
 
 test('coverage follows denier: 10D is sheer, 80D nearly opaque', () => {
-  assert.ok(Math.abs(tightsCoverage(10) - 0.213) < 0.005);
-  assert.ok(Math.abs(tightsCoverage(80) - 0.853) < 0.005);
+  assert.ok(Math.abs(tightsCoverage(10) - 0.330) < 0.005);
+  assert.ok(Math.abs(tightsCoverage(20) - 0.551) < 0.005);
+  assert.ok(Math.abs(tightsCoverage(80) - 0.959) < 0.005);
   for (let d = 5; d < 120; d += 5) assert.ok(tightsCoverage(d + 5) > tightsCoverage(d));
 });
 
@@ -156,4 +157,10 @@ test('render positions follow the simulation', () => {
     for (let k = 0; k < 3; k++) assert.equal(t.positions[r * 3 + k], t.cloth.x[i * 3 + k]);
   }
   assert.ok(found);
+});
+
+test('tights carry the body metric texture coordinates for the knit', () => {
+  const t = buildTights(body);
+  assert.equal(t.metric.length, t.uvs.length);
+  assert.ok(t.metric.some(v => v > 0.3), 'ring arc lengths in metres');
 });

@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fitting Room</title>
+<meta name="claude:search" content="A realistic 3D dress-up game. A model shown from the waist down stands in a softly lit photo studio wearing sheer tights and a pleated skirt; pinch the tights to stretch them and watch them spring back, or tug the skirt hem and see the pleats open and settle. Choose tights thickness and colour, solid or plaid skirts, and skin tone. Also known as a fitting room, cloth physics toy or fashion simulator.">
+<script>
+/* =====================================================================
+   EDIT ME — the fun parts. Change anything here and reload.
+   Colours are hex codes like '#1d2742'. Sizes are in metres.
+   ===================================================================== */
+window.GAME = {
+  title: 'Fitting Room',
+
+  // Skin tones, light to deep
+  skinTones: ['#f1d2c0', '#e0b293', '#c48b67', '#92603e', '#5d3b27'],
+
+  // Tights: thickness in denier (10 = very sheer, 80 = nearly opaque), colours, and stretch
+  tights: {
+    thicknesses: [10, 20, 40, 80],
+    colors: [
+      { name: 'Black', hex: '#16161a' },
+      { name: 'Nude', hex: '#c9a58c' },
+      { name: 'White', hex: '#f2f0ec' },
+      { name: 'Navy', hex: '#1d2742' },
+      { name: 'Grey', hex: '#6e6e74' },
+      { name: 'Burgundy', hex: '#5a1a26' },
+    ],
+    stretchiness: 1,          // 0.5 = tight, 2 = very stretchy
+  },
+
+  // Pleated skirt: plain colours, plaids, number of pleats (10–24) and length (0.30–0.50 m)
+  skirt: {
+    colors: [
+      { name: 'Navy', hex: '#1d2742' },
+      { name: 'Black', hex: '#141418' },
+      { name: 'Charcoal', hex: '#3a3b40' },
+      { name: 'Burgundy', hex: '#5a1a26' },
+      { name: 'Camel', hex: '#a8845c' },
+      { name: 'White', hex: '#efede8' },
+    ],
+    plaids: [   // colours, and how many threads of each colour in the pattern
+      { name: 'Navy plaid', colors: ['#1c2a44', '#24402f', '#101218', '#b9a15e'], sett: [24, 16, 6, 2] },
+      { name: 'Red plaid', colors: ['#8e1f2a', '#1d1f2a', '#2e3a5a', '#d7c9a7'], sett: [28, 8, 10, 2] },
+      { name: 'Grey plaid', colors: ['#6b6e74', '#2b2d33', '#a9abb0', '#7a2630'], sett: [20, 10, 6, 2] },
+    ],
+    pleats: 16,
+    length: 0.4,
+  },
+
+  briefsColor: '#26262b',     // underwear, always on underneath
+
+  // Body shape: 1 is the default; each goes from 0.85 to 1.15
+  shape: { hips: 1, thighs: 1, calves: 1, legLength: 1 },
+
+  wind: { strength: 1 },      // 0 = still air, 2 = blustery
+  quality: 'auto',            // 'auto', 'low' or 'high'
+
+  // What she wears when you first open the game
+  start: {
+    legwear: { style: 'Tights', denier: 20, color: '#16161a' },
+    bottom: { style: 'Pleated skirt', pattern: 'Navy plaid', color: '#1d2742' },
+    skin: { tone: '#f1d2c0' },
+  },
+};
+/* ===================================================================== */
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Manrope:wght@400;500;600;700&display=swap">
+<style>
+/* VOICE   calm and tactile, like a photographer's fitting room
+   IDEA    a seamless-paper studio set: one figure, soft key light, nothing else on stage
+   PICTURE the waist-down figure in studio light, filling the stage edge to edge
+   COLOUR  slate-teal paper #2f4448 to #6a8587, porcelain text #f3efe8, blush accent #e2a58e
+   TYPE    Instrument Serif italic for the name; Manrope for every control
+   LAYOUT  phone: name bar, stage, wardrobe stacked; wide: stage left, wardrobe right */
+:root { color-scheme: dark; --paper: #3b5357; --deep: #1f2f33; --ink: #f3efe8; --muted: #b9c6c3; --line: #ffffff26; --glass: #12201fcc; --accent: #e2a58e; }
+* { box-sizing: border-box; min-width: 0; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--deep); color: var(--ink); font: 500 15px/1.4 Manrope, system-ui, sans-serif; overflow: hidden; }
+button { font: inherit; color: var(--ink); cursor: pointer; }
+button:focus-visible, canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<style>
+.app { height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.stage { position: relative; overflow: hidden; background: radial-gradient(ellipse 80% 70% at 50% 62%, #6d8a8c 0%, #4c6669 38%, #2f4448 72%, #1d2b2e 100%); }
+.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.stage canvas.grabbing { cursor: grabbing; }
+.bar { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; pointer-events: none; }
+.bar h1 { margin: 0; font: italic 400 30px/1 'Instrument Serif', Georgia, serif; letter-spacing: -0.01em; text-shadow: 0 1px 10px #0006; }
+.bar .acts { display: flex; gap: 8px; pointer-events: auto; }
+.chip { min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line); background: var(--glass); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); font-weight: 600; font-size: 14px; }
+.chip[aria-pressed="true"] { background: var(--ink); color: #1d2b2e; border-color: var(--ink); }
+.views { position: absolute; right: 16px; bottom: 14px; display: flex; gap: 8px; }
+.hint { position: absolute; left: 16px; bottom: 72px; margin: 0; font-size: 13px; color: var(--muted); text-shadow: 0 1px 6px #0008; pointer-events: none; transition: opacity .6s; }
+.hint.gone { opacity: 0; }
+.loading { position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; color: var(--muted); }
+.loading[hidden] { display: none; }
+.panel { background: #142224; border-top: 1px solid var(--line); padding: 12px 14px 16px; display: grid; gap: 10px; }
+.tabs, .row { display: flex; flex-wrap: wrap; gap: 6px; }
+.tabs button { flex: 1 1 0; min-height: 44px; border-radius: 12px; border: 1px solid transparent; background: transparent; color: var(--muted); font-weight: 600; }
+.tabs button[aria-selected="true"] { background: #ffffff14; color: var(--ink); border-color: var(--line); }
+.row:empty { display: none; }
+.row .opt { min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); background: transparent; font-size: 14px; }
+.row .opt[aria-pressed="true"] { background: var(--ink); color: #1d2b2e; border-color: var(--ink); }
+.row .sw { width: 40px; height: 40px; border-radius: 50%; border: 2px solid #ffffff30; padding: 0; background-size: cover; }
+.row .sw[aria-pressed="true"] { box-shadow: 0 0 0 2px #142224, 0 0 0 4px var(--accent); }
+.label { font-size: 12px; color: var(--muted); margin: 0 0 -4px; }
+@media (min-width: 820px) {
+  .app { grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: 100%; }
+  .panel { border-top: 0; border-left: 1px solid var(--line); align-content: start; padding: 20px; overflow-y: auto; }
+}
+@media (max-width: 819px) { .app { grid-template-rows: minmax(0, 1fr) auto; } .stage { min-height: 58vh; } }
+</style>
+<div class="app">
+  <section class="stage" aria-label="Studio">
+    <canvas id="view" tabindex="0" aria-label="3D model wearing tights and a skirt. Press the fabric and drag to stretch it; drag the background to look around."></canvas>
+    <div class="loading" id="loading">Setting up the studio…</div>
+    <div class="bar">
+      <h1 id="title">Fitting Room</h1>
+      <div class="acts">
+        <button class="chip" id="wind" type="button" aria-pressed="false">Wind</button>
+        <button class="chip" id="random" type="button">Random</button>
+      </div>
+    </div>
+    <p class="hint" id="hint">Pinch the fabric · drag to look around</p>
+    <div class="views">
+      <button class="chip" id="front" type="button">Front</button>
+      <button class="chip" id="side" type="button">Side</button>
+    </div>
+  </section>
+  <section class="panel" aria-label="Wardrobe">
+    <div class="tabs" id="tabs" role="tablist"></div>
+    <div class="row" id="styles"></div>
+    <p class="label" id="extraLabel" hidden>Thickness</p>
+    <div class="row" id="extra"></div>
+    <div class="row" id="swatches"></div>
+  </section>
+</div>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/" } }</script>
+<script type="module">
+/*APP*/
+</script>
+</body>
+</html>

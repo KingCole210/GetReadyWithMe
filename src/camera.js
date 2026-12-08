@@ -8,10 +8,10 @@ const ELEV_MIN = deg(-8), ELEV_MAX = deg(22), FOV = 26, MIN_DIST = 0.55;
 const HOME_ELEV = deg(4), HOME_TARGET = [0, 0.54, 0];
 const tmp = new Vector3();
 
-// Distance that fits the legs (1.14 m tall, 0.54 m wide) in view at this aspect.
+// Distance that fits the legs (1.14 m tall, 0.6 m wide) in view at this aspect.
 function homeDistance(aspect) {
   const t = 2 * Math.tan(deg(FOV) / 2);
-  return Math.max(1.14, 0.54 / Math.max(aspect, 0.2)) / t + 0.3;
+  return Math.max(1.14, 0.6 / Math.max(aspect, 0.2)) / t + 0.3;
 }
 
 export function cutHidden(camera, cutY, cutRadius) {

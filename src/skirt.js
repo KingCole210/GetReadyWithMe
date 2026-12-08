@@ -11,7 +11,7 @@ const FLOOR = 0.002;
 const FACE = 0.9;           // share of each pleat taken by the visible face
 const DAMPING = 3;          // air and fabric damping: swings, then settles in a couple of seconds
 const STEP = { substeps: 4, polish: 1, strainPasses: 3 };   // phone budget
-const HELD = { substeps: 4, polish: 3, strainPasses: 8 };   // while a hand pulls, hold the weave harder
+const HELD = { substeps: 4, polish: 4, strainPasses: 8 };   // while a hand pulls, hold the weave harder
 const HAND_SPEED = 3.6;     // m/s: the held point chases the finger no faster than this
 const HOLD = 0.03;          // fingertip reach on the fabric
 const MAX_TUG = 0.18;       // furthest a tug can take the fabric from where it was grabbed
@@ -105,7 +105,7 @@ export function buildSkirt(body, { pleats = 16, length = 0.40, waistY = 1.04, pe
     sec.R = out;
   }
   const shape = (sec, clear) => ({ y: sec.y, cz: envCz, R: sec.R, clear });
-  const base = sec => 0.006 + 0.06 * smoothstep(0, 1, sec.t);
+  const base = sec => 0.006 + 0.035 * smoothstep(0, 1, sec.t);
   const hemSector = perimeterOf(shape(sections[rows - 1], base(sections[rows - 1]))) / pleats;
   const width = hemSector * 1.12;     // fabric per pleat below the stitching: still folded at the hem
   const outline = [], depths = [];
@@ -176,7 +176,7 @@ export function buildSkirt(body, { pleats = 16, length = 0.40, waistY = 1.04, pe
   addDistances(cloth, Uint32Array.from(structural), 1e-8, 0.015);   // woven: barely stretches
   addDistances(cloth, Uint32Array.from(shear), 1e-6);
   addDistances(cloth, Uint32Array.from(bendRing), 2e-5);
-  addDistances(cloth, Uint32Array.from(bendDown), 1e-5);
+  addDistances(cloth, Uint32Array.from(bendDown), 6e-5);
 
   // How far each particle hangs from the stitching along its column (bounds a tug).
   const tetherTo = new Int32Array(rows * M).fill(-1), tetherLen = new Float32Array(rows * M);

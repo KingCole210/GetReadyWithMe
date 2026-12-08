@@ -1,0 +1,226 @@
+// Materials and the textures they use, all generated at load (no image files).
+import * as THREE from 'three';
+import { tightsCoverage } from './tights.js';
+
+// ---- generated textures ----
+
+// Tileable value noise on a size x size grid with `cells` cells per side.
+function periodicNoise(size, cells, seed) {
+  const g = new Float32Array(cells * cells);
+  let s = seed;
+  for (let i = 0; i < g.length; i++) { s = (s * 16807) % 2147483647; g[i] = s / 2147483647; }
+  const out = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const fx = (x / size) * cells, fy = (y / size) * cells;
+      const x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+      const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+      const at = (i, j) => g[((j % cells + cells) % cells) * cells + ((i % cells + cells) % cells)];
+      const a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * sx;
+      const b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * sx;
+      out[y * size + x] = a + (b - a) * sy;
+    }
+  }
+  return out;
+}
+
+function dataTexture(size, fill, { srgb = false } = {}) {
+  const data = new Uint8Array(size * size * 4);
+  fill(data);
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
+  if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+// A normal map from a height field (strength in texels).
+function normalsFrom(height, size, strength) {
+  return data => {
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const h = (i, j) => height[((j + size) % size) * size + ((i + size) % size)];
+        const dx = (h(x + 1, y) - h(x - 1, y)) * strength, dy = (h(x, y + 1) - h(x, y - 1)) * strength;
+        const len = Math.hypot(dx, dy, 1), i = (y * size + x) * 4;
+        data[i] = ((-dx / len) * 0.5 + 0.5) * 255; data[i + 1] = ((-dy / len) * 0.5 + 0.5) * 255;
+        data[i + 2] = ((1 / len) * 0.5 + 0.5) * 255; data[i + 3] = 255;
+      }
+    }
+  };
+}
+
+let poreCache = null;
+export function skinTextures() {
+  if (poreCache) return poreCache;
+  const S = 256;
+  const fine = periodicNoise(S, 64, 7), mid = periodicNoise(S, 16, 11), broad = periodicNoise(S, 4, 19);
+  const height = new Float32Array(S * S);
+  for (let i = 0; i < height.length; i++) height[i] = fine[i] * 0.6 + mid[i] * 0.4 - (fine[i] > 0.78 ? (fine[i] - 0.78) * 2.5 : 0);
+  const normalMap = dataTexture(S, normalsFrom(height, S, 1.4));
+  // gentle blotchy variation for colour and roughness
+  const tint = dataTexture(S, data => {
+    for (let i = 0; i < S * S; i++) {
+      const v = 0.94 + broad[i] * 0.07 + mid[i] * 0.03;
+      data[i * 4] = Math.min(255, v * 255); data[i * 4 + 1] = Math.min(255, (v - 0.015) * 255);
+      data[i * 4 + 2] = Math.min(255, (v - 0.02) * 255); data[i * 4 + 3] = 255;
+    }
+  }, { srgb: true });
+  const rough = dataTexture(S, data => {
+    for (let i = 0; i < S * S; i++) { const v = 0.82 + mid[i] * 0.18; data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = v * 255; data[i * 4 + 3] = 255; }
+  });
+  for (const t of [normalMap, tint, rough]) t.repeat.set(1 / 0.06, 1 / 0.06);   // one tile per 6 cm
+  poreCache = { normalMap, tint, rough };
+  return poreCache;
+}
+
+let twillCache = null;
+function twillNormal() {
+  if (twillCache) return twillCache;
+  const S = 64, h = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) h[y * S + x] = 0.5 + 0.5 * Math.sin(((x + y) / S) * Math.PI * 2 * 8);
+  twillCache = dataTexture(S, normalsFrom(h, S, 0.9));
+  twillCache.repeat.set(1 / 0.012, 1 / 0.012);     // diagonal ribs every 1.5 mm
+  return twillCache;
+}
+
+// A tartan: warp and weft threads in the sett's colours, woven 2/2 twill, mirrored repeat.
+const plaidCache = new Map();
+export function plaidTexture(plaid) {
+  const key = JSON.stringify(plaid);
+  if (plaidCache.has(key)) return plaidCache.get(key);
+  const half = [];
+  plaid.sett.forEach((count, ci) => { for (let i = 0; i < count; i++) half.push(ci); });
+  const threads = [...half, ...half.slice().reverse()];
+  const S = 512, cols = plaid.colors.map(hex => new THREE.Color(hex));
+  const tex = dataTexture(S, data => {
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const warp = cols[threads[Math.floor((x / S) * threads.length)]];
+        const weft = cols[threads[Math.floor((y / S) * threads.length)]];
+        const c = (x + y) % 4 < 2 ? warp : weft;
+        const shade = 0.93 + 0.07 * Math.sin((x * 1.7 + y * 0.6) * 0.9);
+        const i = (y * S + x) * 4;
+        data[i] = Math.min(255, Math.pow(c.r, 1 / 2.2) * 255 * shade);
+        data[i + 1] = Math.min(255, Math.pow(c.g, 1 / 2.2) * 255 * shade);
+        data[i + 2] = Math.min(255, Math.pow(c.b, 1 / 2.2) * 255 * shade);
+        data[i + 3] = 255;
+      }
+    }
+  }, { srgb: true });
+  tex.repeat.set(1 / 0.11, 1 / 0.11);                // one full sett every 11 cm
+  plaidCache.set(key, tex);
+  return tex;
+}
+
+// ---- materials ----
+
+const lighten = (hex, k) => new THREE.Color(hex).lerp(new THREE.Color('#ffffff'), k);
+
+export function makeSkinMaterial(tone) {
+  const tex = skinTextures();
+  const m = new THREE.MeshPhysicalMaterial({
+    color: tone, map: tex.tint, roughnessMap: tex.rough, roughness: 0.56,
+    normalMap: tex.normalMap, normalScale: new THREE.Vector2(0.22, 0.22),
+    specularIntensity: 0.42, sheen: 0.35, sheenRoughness: 0.55, sheenColor: new THREE.Color('#ffb9a3'),
+  });
+  // Soft skin: light wraps past the shadow line with a warm, reddish tint.
+  m.onBeforeCompile = shader => {
+    shader.uniforms.uScatter = { value: new THREE.Color(0.9, 0.42, 0.28) };
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_physical_pars_fragment>',
+      'uniform vec3 uScatter;\n' + THREE.ShaderChunk.lights_physical_pars_fragment.replace(
+        'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
+        `float wrapNL = saturate( ( dot( geometryNormal, directLight.direction ) + 0.45 ) / 1.45 );
+        reflectedLight.directDiffuse += directLight.color * BRDF_Lambert( material.diffuseColor ) * ( vec3( dotNL ) + ( wrapNL - dotNL ) * uScatter );`,
+      ),
+    );
+  };
+  return m;
+}
+
+export function makeBriefsMaterial(color, { crotchY, top }) {
+  const m = new THREE.MeshPhysicalMaterial({
+    color, roughness: 0.8, sheen: 0.5, sheenRoughness: 0.6, sheenColor: lighten(color, 0.35),
+    normalMap: twillNormal(), normalScale: new THREE.Vector2(0.15, 0.15),
+  });
+  m.onBeforeCompile = shader => {
+    shader.uniforms.uCrotch = { value: crotchY };
+    shader.uniforms.uTop = { value: top };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorld;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWorld;\nuniform float uCrotch;\nuniform float uTop;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float ax = abs(vWorld.x);
+        float front = smoothstep(-0.03, 0.03, vWorld.z);
+        float lower = uCrotch - 0.004 + mix(0.028, 0.085, front) * smoothstep(0.02, 0.17, ax);
+        if (vWorld.y < lower || vWorld.y > uTop) discard;
+        float edge = min(vWorld.y - lower, uTop - vWorld.y);
+        diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.0, 0.007, edge));`);
+  };
+  return m;
+}
+
+export function makeTightsMaterial({ color, denier, top }) {
+  const m = new THREE.MeshPhysicalMaterial({
+    color, transparent: true, depthWrite: false, roughness: 0.46,
+    sheen: 0.35, sheenRoughness: 0.5, sheenColor: lighten(color, 0.3), specularIntensity: 0.3,
+  });
+  m.userData.uniforms = { uCoverage: { value: tightsCoverage(denier) }, uTop: { value: top } };
+  m.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, m.userData.uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float stretch;\nattribute vec2 metric;\nvarying float vStretch;\nvarying vec2 vMetric;\nvarying vec3 vWorld;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvStretch = stretch;\nvMetric = metric;\nvWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uCoverage;\nuniform float uTop;\nvarying float vStretch;\nvarying vec2 vMetric;\nvarying vec3 vWorld;')
+      .replace('#include <opaque_fragment>', `
+        float cover = uCoverage / max(1.0, vStretch);
+        cover = mix(cover, 0.95, smoothstep(uTop - 0.032, uTop - 0.02, vWorld.y));     // knitted waistband
+        float cosV = abs(dot(normalize(normal), normalize(vViewPosition)));
+        float seen = 1.0 - pow(1.0 - clamp(cover, 0.0, 0.995), 1.0 / max(cosV, 0.08));
+        vec2 k = vMetric * vec2(1500.0, 1250.0);                                      // knit loops, ~0.7 mm
+        float fw = max(fwidth(k.x), fwidth(k.y));
+        float loops = 0.5 + 0.5 * sin(k.x * 6.2832) * sin(k.y * 6.2832 + 1.4 * sin(k.x * 3.1416));
+        seen *= mix(1.0, 0.8 + 0.4 * loops, (1.0 - smoothstep(0.3, 0.8, fw)) * (1.0 - cover));
+        diffuseColor.a = clamp(seen, 0.0, 1.0);
+        #include <opaque_fragment>`);
+  };
+  return m;
+}
+
+export function setTightsLook(m, { color, denier }) {
+  m.color.set(color);
+  m.sheenColor.copy(lighten(color, 0.3));
+  m.userData.uniforms.uCoverage.value = tightsCoverage(denier);
+}
+
+export function makeSkirtMaterial(look) {
+  const m = new THREE.MeshPhysicalMaterial({
+    roughness: 0.86, sheen: 0.4, sheenRoughness: 0.75, side: THREE.DoubleSide,
+    normalMap: twillNormal(), normalScale: new THREE.Vector2(0.3, 0.3),
+  });
+  setSkirtLook(m, look);
+  m.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float ao;\nvarying float vAo;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvAo = ao;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vAo;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        diffuseColor.rgb *= vAo;
+        if (!gl_FrontFacing) diffuseColor.rgb *= 0.6;`);
+  };
+  return m;
+}
+
+export function setSkirtLook(m, { plaid, color }) {
+  if (plaid) { m.map = plaidTexture(plaid); m.color.set('#ffffff'); m.sheenColor = new THREE.Color('#ffffff').multiplyScalar(0.25); }
+  else { m.map = null; m.color.set(color); m.sheenColor = lighten(color, 0.4).multiplyScalar(0.35); }
+  m.needsUpdate = true;
+}
