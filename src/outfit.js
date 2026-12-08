@@ -3,7 +3,7 @@
 export const STORAGE_KEY = 'fitting-room-look-v1';
 
 export const LEGWEAR_STYLES = ['Tights', 'None'];
-export const BOTTOM_STYLES = ['Pleated skirt', 'Underwear'];
+export const BOTTOM_STYLES = ['Pleated skirt', 'Pleated dress', 'Underwear'];
 
 const pick = (list, value, fallback) => (list.includes(value) ? value : fallback);
 

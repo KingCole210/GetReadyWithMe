@@ -128,6 +128,38 @@ test('wind moves the skirt without pushing it into the body', () => {
   assert.ok(worstPenetration(s) <= 0.001, `inside the body by ${worstPenetration(s)}`);
 });
 
+const hemHeight = s => {
+  const first = (s.rows - 1) * s.columns;
+  let y = 0;
+  for (let j = 0; j < s.columns; j++) y += s.cloth.x[(first + j) * 3 + 1];
+  return y / s.columns;
+};
+
+const DRESS = { pleats: 26, length: 0.62, waistY: 1.05, perPleat: 4, fullness: 1.7, rowStep: 0.028, pleatMemory: 3e-4, drape: 3e-4 };
+
+test('a full pleated dress has much more fabric at the hem than the mini skirt', () => {
+  const mini = buildSkirt(body), dress = buildSkirt(body, DRESS);
+  const fabric = s => s.uvs[(s.rows * (s.columns + 1) - 1) * 2];       // developed width at the hem
+  assert.ok(fabric(dress) > fabric(mini) * 1.4, `${fabric(dress).toFixed(2)} m vs ${fabric(mini).toFixed(2)} m`);
+  assert.equal(dress.columns, 104);
+});
+
+test('air from below balloons a full dress up and out, then it floats back down', () => {
+  const s = hung(DRESS);
+  const rest = hemHeight(s), restPerim = hemPerimeter(s);
+  let highest = rest, widest = restPerim;
+  for (let f = 0; f < 120; f++) {
+    stepSkirt(s, DT, { body, windOn: true, windStrength: 1, time: 1.5 + f * DT });
+    highest = Math.max(highest, hemHeight(s));
+    widest = Math.max(widest, hemPerimeter(s));
+  }
+  assert.ok(highest - rest > 0.15, `hem rose ${(highest - rest).toFixed(3)} m`);
+  assert.ok(widest > restPerim * 1.4, `hem widened to ${(widest / restPerim).toFixed(2)}x`);
+  assert.ok(worstPenetration(s) <= 0.001, `inside the body by ${worstPenetration(s)}`);
+  for (let f = 0; f < 240; f++) stepSkirt(s, DT, { body, time: 4 + f * DT });
+  assert.ok(Math.abs(hemHeight(s) - rest) < 0.02, `hem ${(hemHeight(s) - rest).toFixed(3)} m from where it hung`);
+});
+
 test('render arrays follow the simulation and fold shading darkens inner folds', () => {
   const s = hung();
   for (let rv = 0; rv < s.toParticle.length; rv += 17) {

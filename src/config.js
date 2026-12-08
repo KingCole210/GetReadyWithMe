@@ -33,6 +33,7 @@ export const DEFAULTS = {
     pleats: 16,
     length: 0.4,
   },
+  dress: { pleats: 26, length: 0.62 },
   briefsColor: '#26262b',
   shape: { hips: 1, thighs: 1, calves: 1, legLength: 1 },
   wind: { strength: 1 },
@@ -74,6 +75,7 @@ export function readConfig(raw) {
   const skirt = isObj(r.skirt) ? r.skirt : {};
   const shape = isObj(r.shape) ? r.shape : {};
   const wind = isObj(r.wind) ? r.wind : {};
+  const dress = isObj(r.dress) ? r.dress : {};
 
   let thicknesses = Array.isArray(tights.thicknesses)
     ? [...new Set(tights.thicknesses.filter(n => isNum(n) && n >= 5 && n <= 120).map(n => Math.round(n)))].sort((a, b) => a - b)
@@ -93,6 +95,10 @@ export function readConfig(raw) {
       plaids: colorList(skirt.plaids, D.skirt.plaids, goodPlaid, 8),
       pleats: Math.round(clampNum(skirt.pleats, 10, 24, D.skirt.pleats)),
       length: clampNum(skirt.length, 0.3, 0.5, D.skirt.length),
+    },
+    dress: {
+      pleats: Math.round(clampNum(dress.pleats, 16, 36, D.dress.pleats)),
+      length: clampNum(dress.length, 0.45, 0.75, D.dress.length),
     },
     briefsColor: goodHex(r.briefsColor) ? r.briefsColor : D.briefsColor,
     shape: {

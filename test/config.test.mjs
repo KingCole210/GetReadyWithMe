@@ -61,3 +61,10 @@ test('a partial start outfit keeps the defaults for the parts it leaves out', ()
   assert.deepEqual(c.start.bottom, DEFAULTS.start.bottom);
   assert.deepEqual(c.start.legwear, DEFAULTS.start.legwear);
 });
+
+test('the dress has its own pleats (16-36) and length (0.45-0.75 m)', () => {
+  assert.deepEqual(readConfig().dress, { pleats: 26, length: 0.62 });
+  const c = readConfig({ dress: { pleats: 99, length: 0.2 } });
+  assert.equal(c.dress.pleats, 36);
+  assert.equal(c.dress.length, 0.45);
+});

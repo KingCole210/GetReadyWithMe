@@ -54,9 +54,12 @@ function pleatDepth(sector, width) {
   return (lo + hi) / 2;
 }
 
-export function buildSkirt(body, { pleats = 16, length = 0.40, waistY = 1.04, perPleat = 5 } = {}) {
+export function buildSkirt(body, {
+  pleats = 16, length = 0.40, waistY = 1.04, perPleat = 5, fullness = 1.12, rowStep = ROW_STEP,
+  pleatMemory = 2e-5, drape = 6e-5,     // compliance of the pleat creases and of vertical bending (higher = softer)
+} = {}) {
   const M = pleats * perPleat;
-  const rows = Math.max(8, Math.round(length / ROW_STEP) + 1);
+  const rows = Math.max(8, Math.round(length / rowStep) + 1);
 
   // Ring outline per row: the body's own cross-section pushed outward, never shrinking on the
   // way down, far enough out that even the inner fold of a pleat clears the skin.
@@ -107,7 +110,7 @@ export function buildSkirt(body, { pleats = 16, length = 0.40, waistY = 1.04, pe
   const shape = (sec, clear) => ({ y: sec.y, cz: envCz, R: sec.R, clear });
   const base = sec => 0.006 + 0.035 * smoothstep(0, 1, sec.t);
   const hemSector = perimeterOf(shape(sections[rows - 1], base(sections[rows - 1]))) / pleats;
-  const width = hemSector * 1.12;     // fabric per pleat below the stitching: still folded at the hem
+  const width = hemSector * fullness; // fabric per pleat below the stitching: still folded at the hem
   const outline = [], depths = [];
   for (const sec of sections) {
     let clear = base(sec), depth = 0.004;
@@ -175,8 +178,8 @@ export function buildSkirt(body, { pleats = 16, length = 0.40, waistY = 1.04, pe
   }
   addDistances(cloth, Uint32Array.from(structural), 1e-8, 0.015);   // woven: barely stretches
   addDistances(cloth, Uint32Array.from(shear), 1e-6);
-  addDistances(cloth, Uint32Array.from(bendRing), 2e-5);
-  addDistances(cloth, Uint32Array.from(bendDown), 6e-5);
+  addDistances(cloth, Uint32Array.from(bendRing), pleatMemory);
+  addDistances(cloth, Uint32Array.from(bendDown), drape);
 
   // How far each particle hangs from the stitching along its column (bounds a tug).
   const tetherTo = new Int32Array(rows * M).fill(-1), tetherLen = new Float32Array(rows * M);
@@ -258,30 +261,35 @@ function collideAll(s) {
   }
 }
 
-// Wind pushes each triangle along its normal: dv = K * vn * |vn| * dt per corner, where vn is
-// the air speed across the triangle (fabric light enough to lift at a breeze).
-const WIND_K = 0.35;
+// Air from below, like a subway grate under her feet. Each puff fills the skirt: fabric is
+// lifted and pushed outward, most at the hem and least at the stitching, with an uneven,
+// travelling flutter round the skirt. Lift fades as fabric rises toward the waist and as it
+// approaches the speed of the air, so the skirt billows rather than flipping over.
+const AIR_SPEED = 3.2;      // m/s: fabric moving faster than this gets no more push
+// Puffs, like trains passing underneath: a strong gust from the moment it starts, a breather,
+// again. `time` counts from when the air was switched on.
+export function puff(time) {
+  const phase = ((time % 4.5) + 4.5) % 4.5;
+  const g = smoothstep(0, 0.35, phase) * (1 - smoothstep(2.2, 2.9, phase));
+  return 0.15 + 0.85 * g + 0.08 * Math.sin(time * 9.0) * g;
+}
 function applyWind(s, dt, strength, time) {
-  const { x, v, w } = s.cloth, F = s.faces;
-  const gust = 0.6 + 0.25 * Math.sin(time * 1.3) + 0.2 * Math.sin(time * 3.1 + 1.7) * Math.sin(time * 0.7);
-  const speed = 2.4 * strength * gust;
-  const wx = 0.35 * speed, wz = -0.94 * speed, wy = 0.12 * speed * Math.sin(time * 0.9);
-  for (let f = 0; f < F.length; f += 3) {
-    const a = F[f], b = F[f + 1], c = F[f + 2];
-    const ux = x[b * 3] - x[a * 3], uy = x[b * 3 + 1] - x[a * 3 + 1], uz = x[b * 3 + 2] - x[a * 3 + 2];
-    const qx = x[c * 3] - x[a * 3], qy = x[c * 3 + 1] - x[a * 3 + 1], qz = x[c * 3 + 2] - x[a * 3 + 2];
-    let nx = uy * qz - uz * qy, ny = uz * qx - ux * qz, nz = ux * qy - uy * qx;
-    const len = Math.hypot(nx, ny, nz);
-    if (len < 1e-12) continue;
-    nx /= len; ny /= len; nz /= len;
-    const vn = (wx - (v[a * 3] + v[b * 3] + v[c * 3]) / 3) * nx
-      + (wy - (v[a * 3 + 1] + v[b * 3 + 1] + v[c * 3 + 1]) / 3) * ny
-      + (wz - (v[a * 3 + 2] + v[b * 3 + 2] + v[c * 3 + 2]) / 3) * nz;
-    const dv = WIND_K * vn * Math.abs(vn) * dt;
-    for (const p of [a, b, c]) {
-      if (w[p] === 0) continue;
-      v[p * 3] += nx * dv; v[p * 3 + 1] += ny * dv; v[p * 3 + 2] += nz * dv;
-    }
+  const { x, v, w, n } = s.cloth, M = s.columns, cz = s.collider.cz;
+  const p = strength * puff(time), lift = 15.5 * p, push = 11 * p;
+  const top = s.waistY, free = s.rows - 1 - s.lastPinned;
+  for (let i = 0; i < n; i++) {
+    if (w[i] === 0) continue;
+    const r = Math.floor(i / M), t = (r - s.lastPinned) / free, weight = t * Math.sqrt(t);
+    const k = i * 3, dx = x[k], dz = x[k + 2] - cz, rad = Math.hypot(dx, dz) || 1;
+    const th = Math.atan2(dz, dx);
+    const flutter = 1 + 0.3 * Math.sin(th * 2 + time * 1.7) + 0.2 * Math.sin(th * 5 - time * 2.3);
+    const fade = 1 - smoothstep(top - 0.22, top + 0.02, x[k + 1]);
+    const ux = dx / rad, uz = dz / rad;
+    const up = v[k + 1], out = v[k] * ux + v[k + 2] * uz;
+    const a = weight * flutter * fade * dt;
+    v[k + 1] += lift * a * Math.max(0, 1 - up / AIR_SPEED);
+    const o = push * a * Math.max(0, 1 - out / AIR_SPEED);
+    v[k] += ux * o; v[k + 2] += uz * o;
   }
 }
 

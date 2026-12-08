@@ -51,6 +51,81 @@ export function launch() {
   });
 }
 
+// Wait for simulated (not wall-clock) seconds: software rendering can run the physics slowly.
+async function waitSim(page, seconds) {
+  const start = await page.evaluate(() => window.__fittingRoom.simTime());
+  await page.waitForFunction(t => window.__fittingRoom.simTime() >= t, start + seconds, { timeout: 120000, polling: 100 });
+}
+
+async function project(page, p) {
+  return page.evaluate(([x, y, z]) => window.__fittingRoom.screenOf(x, y, z), p);
+}
+
+async function interactionChecks(browser) {
+  const { page, errors } = await openPage(browser, { width: 390, height: 844 });
+  // Pinch the left thigh below the hem, pull, release: the knit wakes, then sleeps again.
+  const thigh = await project(page, await page.evaluate(() => window.__fittingRoom.thighPoint()));
+  await page.mouse.move(thigh.x, thigh.y);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) { await page.mouse.move(thigh.x + i * 5, thigh.y); await page.waitForTimeout(30); }
+  check(await page.evaluate(() => window.__fittingRoom.grabbing()), 'pinching the tights grabs them');
+  check(await page.evaluate(() => window.__fittingRoom.tightsActive()), 'the knit wakes under the finger');
+  await page.mouse.up();
+  await waitSim(page, 1.5);
+  check(!(await page.evaluate(() => window.__fittingRoom.tightsActive())), 'the knit springs back and sleeps after release');
+
+  // Tug the hem outward: it moves, then settles back near where it hung.
+  const hem = await page.evaluate(() => window.__fittingRoom.hemPoint());
+  const hemScreen = await project(page, hem);
+  await page.mouse.move(hemScreen.x, hemScreen.y);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) { await page.mouse.move(hemScreen.x + i * 4, hemScreen.y + i * 2); await page.waitForTimeout(30); }
+  const during = await page.evaluate(() => window.__fittingRoom.hemPoint());
+  const moved = Math.hypot(during[0] - hem[0], during[1] - hem[1], during[2] - hem[2]);
+  check(moved > 0.01, 'tugging the hem moves the skirt', `${(moved * 100).toFixed(1)} cm`);
+  await page.mouse.up();
+  await waitSim(page, 3);
+  const after = await page.evaluate(() => window.__fittingRoom.hemPoint());
+  const back = Math.hypot(after[0] - hem[0], after[1] - hem[1], after[2] - hem[2]);
+  check(back < 0.025, 'the skirt settles back after a tug', `${(back * 100).toFixed(1)} cm from where it hung`);
+
+  // Change the outfit in the middle of a pinch: the grab ends cleanly.
+  const thigh2 = await project(page, await page.evaluate(() => window.__fittingRoom.thighPoint()));
+  await page.mouse.move(thigh2.x, thigh2.y);
+  await page.mouse.down();
+  await page.mouse.move(thigh2.x + 20, thigh2.y);
+  await page.evaluate(() => { document.querySelector('[data-tab="bottom"]').click(); document.querySelector('[data-style="Underwear"]').click(); });
+  check(!(await page.evaluate(() => window.__fittingRoom.grabbing())), 'changing the outfit mid-pinch ends the grab');
+  check(!(await page.evaluate(() => window.__fittingRoom.skirtVisible())), 'Underwear hides the skirt');
+  await page.mouse.up();
+
+  // The outfit survives a reload.
+  await page.reload();
+  await page.waitForFunction(() => window.__fittingRoom && window.__fittingRoom.ready, null, { timeout: 90000 });
+  check((await page.evaluate(() => window.__fittingRoom.outfit())).bottom.style === 'Underwear', 'the outfit is remembered after a reload');
+  await page.evaluate(() => { document.querySelector('[data-tab="bottom"]').click(); document.querySelector('[data-style="Pleated skirt"]').click(); });
+
+  // The pleated dress, with air from below: the hem rises.
+  await page.evaluate(() => { document.querySelector('[data-tab="bottom"]').click(); document.querySelector('[data-style="Pleated dress"]').click(); });
+  await waitSim(page, 0.5);
+  check(await page.evaluate(() => window.__fittingRoom.dressVisible()), 'the pleated dress can be chosen');
+  const still = await page.evaluate(() => window.__fittingRoom.hemHeight());
+  await page.click('#wind');
+  let highest = still;
+  for (let i = 0; i < 12; i++) { await waitSim(page, 0.25); highest = Math.max(highest, await page.evaluate(() => window.__fittingRoom.hemHeight())); }
+  check(highest - still > 0.08, 'air from below lifts the dress', `hem rose ${((highest - still) * 100).toFixed(0)} cm`);
+  await page.click('#wind');
+  await page.evaluate(() => { document.querySelector('[data-style="Pleated skirt"]').click(); });
+
+  // Turning the phone sideways keeps working.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: path.join(root, 'out', 'landscape.png') });
+  check(await page.evaluate(() => window.__fittingRoom.cutHidden()), 'landscape still hides the top of the body');
+  check(errors.length === 0, 'no errors during interaction', errors.slice(0, 3).join(' | '));
+  await page.close();
+}
+
 async function main() {
   await mkdir(path.join(root, 'out'), { recursive: true });
   const browser = await launch();
@@ -68,6 +143,7 @@ async function main() {
       if (globalThis.extraChecks) await globalThis.extraChecks(name, page, errors, check);
       await page.close();
     }
+    await interactionChecks(browser);
   } finally {
     await browser.close();
   }

@@ -49,6 +49,9 @@ window.GAME = {
     length: 0.4,
   },
 
+  // Pleated dress: a full, sunray-pleated skirt that billows in the air from below
+  dress: { pleats: 26, length: 0.62 },   // pleats 16–36, length 0.45–0.75 m
+
   briefsColor: '#26262b',     // underwear, always on underneath
 
   // Body shape: 1 is the default; each goes from 0.85 to 1.15
@@ -124,7 +127,7 @@ button:focus-visible, canvas:focus-visible { outline: 2px solid var(--accent); o
     <div class="bar">
       <h1 id="title">Fitting Room</h1>
       <div class="acts">
-        <button class="chip" id="wind" type="button" aria-pressed="false">Wind</button>
+        <button class="chip" id="wind" type="button" aria-pressed="false" title="Air from below, like a subway grate">Wind</button>
         <button class="chip" id="random" type="button">Random</button>
       </div>
     </div>

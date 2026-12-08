@@ -91,3 +91,9 @@ test('randomOutfit is always valid', () => {
     assert.deepEqual(normalizeOutfit(o, cfg), o);
   }
 });
+
+test('the pleated dress is a bottom style', () => {
+  const o = normalizeOutfit({ bottom: { style: 'Pleated dress', pattern: 'solid', color: cfg.skirt.colors[5].hex } }, cfg);
+  assert.equal(o.bottom.style, 'Pleated dress');
+  assert.equal(o.bottom.color, cfg.skirt.colors[5].hex);
+});

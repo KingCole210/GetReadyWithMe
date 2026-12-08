@@ -1,14 +1,18 @@
 // Fitting Room: wires the body, clothes, physics, camera and studio together.
 import * as THREE from 'three';
 import { readConfig } from './config.js';
-import { loadOutfit } from './outfit.js';
+import { loadOutfit, saveOutfit, randomOutfit } from './outfit.js';
 import { buildBody } from './body.js';
-import { buildTights, stepTights } from './tights.js';
-import { buildSkirt, stepSkirt } from './skirt.js';
-import { createRig } from './camera.js';
+import { buildTights, stepTights, pinchTights, moveTightsPinch, releaseTights } from './tights.js';
+import { buildSkirt, stepSkirt, grabSkirt, moveSkirtGrab, releaseSkirt } from './skirt.js';
+import { createRig, cutHidden } from './camera.js';
+import { createGestures } from './gestures.js';
 import { fixedSteps } from './loop.js';
 import { createStage } from './stage.js';
-import { makeSkinMaterial, makeBriefsMaterial, makeTightsMaterial, makeSkirtMaterial } from './materials.js';
+import { createWardrobe } from './ui.js';
+import {
+  makeSkinMaterial, makeBriefsMaterial, makeTightsMaterial, makeSkirtMaterial, setTightsLook, setSkirtLook,
+} from './materials.js';
 
 const $ = id => document.getElementById(id);
 
@@ -38,27 +42,28 @@ function geometry({ positions, normals, uvs, indices }, extra = {}, dynamic = fa
 
 // A thin layer just off the skin between two heights (used for the underwear).
 function layer(body, offset, yMin, yMax) {
-  const P = body.render.positions, Nn = body.render.normals, n = P.length / 3;
-  const keep = new Int32Array(n).fill(-1), pos = [], nrm = [];
+  const P = body.render.positions, Nn = body.render.normals, U = body.render.metric, n = P.length / 3;
+  const keep = new Int32Array(n).fill(-1), pos = [], nrm = [], uv = [];
   for (let v = 0; v < n; v++) {
     const y = P[v * 3 + 1];
     if (y < yMin || y > yMax) continue;
     keep[v] = pos.length / 3;
     for (let c = 0; c < 3; c++) { pos.push(P[v * 3 + c] + Nn[v * 3 + c] * offset); nrm.push(Nn[v * 3 + c]); }
+    uv.push(U[v * 2], U[v * 2 + 1]);
   }
   const idx = [], I = body.render.indices;
   for (let t = 0; t < I.length; t += 3) {
     const a = keep[I[t]], b = keep[I[t + 1]], c = keep[I[t + 2]];
     if (a >= 0 && b >= 0 && c >= 0) idx.push(a, b, c);
   }
-  return { positions: new Float32Array(pos), normals: new Float32Array(nrm), indices: new Uint32Array(idx) };
+  return { positions: new Float32Array(pos), normals: new Float32Array(nrm), uvs: new Float32Array(uv), indices: new Uint32Array(idx) };
 }
 
 function start() {
   const config = readConfig(window.GAME);
   let storage = null;
   try { storage = window.localStorage; } catch (e) { /* storage blocked */ }
-  const outfit = loadOutfit(storage, config);
+  let outfit = loadOutfit(storage, config);
   const quality = pickQuality(config.quality);
   $('title').textContent = config.title;
   document.title = config.title;
@@ -74,7 +79,7 @@ function start() {
 
   const briefsTop = body.landmarks.briefsTop;
   const briefs = new THREE.Mesh(
-    geometry({ ...layer(body, 0.0008, body.crotchY - 0.03, briefsTop + 0.01) }),
+    geometry({ ...layer(body, 0.0008, body.crotchY - 0.03, briefsTop + 0.01), uvs: null }),
     makeBriefsMaterial(config.briefsColor, { crotchY: body.crotchY, top: briefsTop }),
   );
   briefs.receiveShadow = true;
@@ -102,8 +107,136 @@ function start() {
   skirtMesh.visible = outfit.bottom.style === 'Pleated skirt';
   stage.scene.add(skirtMesh);
 
+  // The pleated dress: a full sunray-pleated skirt below the waist, and its bodice above,
+  // built the first time it is chosen.
+  const lift = body.cutY - 1.1;
+  let dressCloth = null, dressMesh = null, bodice = null;
+  function ensureDress() {
+    if (dressCloth) return;
+    dressCloth = buildSkirt(body, {
+      pleats: config.dress.pleats, length: config.dress.length, waistY: 1.05 + lift,
+      perPleat: 4, fullness: 1.7, rowStep: 0.028, pleatMemory: 3e-4, drape: 3e-4,
+    });
+    const mat = makeSkirtMaterial({ plaid: config.skirt.plaids.find(p => p.name === outfit.bottom.pattern), color: outfit.bottom.color });
+    dressMesh = new THREE.Mesh(geometry(dressCloth, { ao: [dressCloth.ao, 1] }, true), mat);
+    dressMesh.castShadow = dressMesh.receiveShadow = true;
+    const top = layer(body, 0.0025, 1.03 + lift, body.cutY + 0.01);
+    bodice = new THREE.Mesh(geometry(top, { ao: [new Float32Array(top.positions.length / 3).fill(1), 1] }), mat);
+    bodice.castShadow = bodice.receiveShadow = true;
+    stage.scene.add(dressMesh, bodice);
+  }
+  const wearing = () => outfit.bottom.style === 'Pleated dress'
+    ? { cloth: dressCloth, mesh: dressMesh } : { cloth: skirt, mesh: skirtMesh };
+
   const rig = createRig({ cutY: body.cutY });
-  const state = { wind: false, time: 0, frameMs: 0, ready: false };
+  const state = { wind: false, time: 0, frameMs: 0, ready: false, grab: null };
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // ---- the outfit ----
+  function wear(look) {
+    endGrab();
+    outfit = look;
+    tightsMesh.visible = look.legwear.style === 'Tights';
+    setTightsLook(tightsMat, look.legwear);
+    const fabric = { plaid: config.skirt.plaids.find(p => p.name === look.bottom.pattern), color: look.bottom.color };
+    skirtMesh.visible = look.bottom.style === 'Pleated skirt';
+    setSkirtLook(skirtMesh.material, fabric);
+    if (look.bottom.style === 'Pleated dress') ensureDress();
+    if (dressMesh) {
+      dressMesh.visible = bodice.visible = look.bottom.style === 'Pleated dress';
+      setSkirtLook(dressMesh.material, fabric);
+    }
+    skin.color.set(look.skin.tone);
+    saveOutfit(storage, look);
+  }
+  const wardrobe = createWardrobe(
+    { tabs: $('tabs'), styles: $('styles'), extra: $('extra'), extraLabel: $('extraLabel'), swatches: $('swatches') },
+    config, outfit, wear,
+  );
+  $('random').addEventListener('click', () => { const look = randomOutfit(config); wear(look); wardrobe.set(look); });
+  $('wind').addEventListener('click', () => {
+    state.wind = !state.wind;
+    state.windStart = state.time;
+    $('wind').setAttribute('aria-pressed', String(state.wind));
+  });
+  $('front').addEventListener('click', () => rig.setView('front'));
+  $('side').addEventListener('click', () => rig.setView('side'));
+
+  if (outfit.bottom.style === 'Pleated dress') wear(outfit);
+
+  // ---- pinching the fabric ----
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2(), plane = new THREE.Plane(), hitPoint = new THREE.Vector3(), camDir = new THREE.Vector3();
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.009, 0.013, 32),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthTest: false }),
+  );
+  ring.renderOrder = 10;
+  ring.visible = false;
+  stage.scene.add(ring);
+
+  function rayAt(x, y) {
+    const r = canvas.getBoundingClientRect();
+    ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, stage.camera);
+    return raycaster;
+  }
+  function hitTest(x, y) {
+    const targets = [skirtMesh, dressMesh, bodice, tightsMesh, bodyMesh].filter(m => m && m.visible);
+    const hits = rayAt(x, y).intersectObjects(targets, false);
+    if (!hits.length || hits[0].object === bodyMesh || hits[0].object === bodice) return null;
+    return { garment: hits[0].object === tightsMesh ? 'tights' : 'skirt', point: hits[0].point.clone() };
+  }
+  function startGrab(hit) {
+    const p = hit.point.toArray();
+    if (hit.garment === 'tights') pinchTights(tights, p); else grabSkirt(wearing().cloth, p);
+    stage.camera.getWorldDirection(camDir);
+    plane.setFromNormalAndCoplanarPoint(camDir, hit.point);
+    state.grab = hit.garment;
+    ring.position.copy(hit.point);
+    ring.visible = true;
+    canvas.classList.add('grabbing');
+    $('hint').classList.add('gone');
+  }
+  function moveGrab(e) {
+    if (!state.grab) return;
+    if (!rayAt(e.x, e.y).ray.intersectPlane(plane, hitPoint)) return;
+    if (state.grab === 'tights') moveTightsPinch(tights, hitPoint.toArray()); else moveSkirtGrab(wearing().cloth, hitPoint.toArray());
+    ring.position.copy(hitPoint);
+  }
+  function endGrab() {
+    if (state.grab === 'tights') releaseTights(tights);
+    if (state.grab === 'skirt') { releaseSkirt(skirt); if (dressCloth) releaseSkirt(dressCloth); }
+    state.grab = null;
+    ring.visible = false;
+    canvas.classList.remove('grabbing');
+  }
+  const gestures = createGestures({
+    hitTest,
+    onGrabStart: startGrab,
+    onGrabMove: moveGrab,
+    onGrabEnd: endGrab,
+    onOrbit: (dx, dy) => { rig.orbit(dx, dy); $('hint').classList.add('gone'); },
+    onZoom: f => rig.zoom(f),
+    onPan: (dx, dy) => rig.pan(dx, dy),
+  });
+  const ev = e => ({ id: e.pointerId, x: e.clientX, y: e.clientY, button: e.button, shiftKey: e.shiftKey, altKey: e.altKey });
+  canvas.addEventListener('pointerdown', e => { try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* ok */ } gestures.down(ev(e)); });
+  canvas.addEventListener('pointermove', e => gestures.move(ev(e)));
+  canvas.addEventListener('pointerup', e => gestures.up(ev(e)));
+  canvas.addEventListener('pointercancel', e => gestures.cancel(ev(e)));
+  canvas.addEventListener('lostpointercapture', e => gestures.lostCapture(ev(e)));
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('wheel', e => { e.preventDefault(); gestures.wheel(e); }, { passive: false });
+  canvas.addEventListener('keydown', e => {
+    const k = e.key;
+    if (k === 'ArrowLeft') rig.orbit(-40, 0); else if (k === 'ArrowRight') rig.orbit(40, 0);
+    else if (k === 'ArrowUp') rig.orbit(0, -30); else if (k === 'ArrowDown') rig.orbit(0, 30);
+    else if (k === '+' || k === '=') rig.zoom(0.85); else if (k === '-' || k === '_') rig.zoom(1.18);
+    else if (k === '0') rig.setView('front');
+    else return;
+    e.preventDefault();
+  });
 
   let acc = 0, last = performance.now();
   function frame(now) {
@@ -114,11 +247,15 @@ function start() {
     acc = clock.acc;
     for (let s = 0; s < clock.steps; s++) {
       state.time += 1 / 60;
-      if (skirtMesh.visible) stepSkirt(skirt, 1 / 60, { body, windOn: state.wind, windStrength: config.wind.strength, time: state.time });
+      const worn = wearing();
+      if (worn.mesh && worn.mesh.visible) {
+        stepSkirt(worn.cloth, 1 / 60, { body, windOn: state.wind && !reduceMotion, windStrength: config.wind.strength, time: state.time - (state.windStart || 0) });
+      }
       if (tightsMesh.visible) stepTights(tights, 1 / 60, body);
     }
-    if (clock.steps && skirtMesh.visible) {
-      const g = skirtMesh.geometry;
+    const shown = wearing().mesh;
+    if (clock.steps && shown && shown.visible) {
+      const g = shown.geometry;
       g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = g.attributes.ao.needsUpdate = true;
       g.computeBoundingSphere();
     }
@@ -137,10 +274,46 @@ function start() {
   }
   requestAnimationFrame(frame);
 
+  // Read-only hooks for automated checks.
+  const v = new THREE.Vector3();
   window.__fittingRoom = {
     get ready() { return state.ready; },
     frameMs: () => state.frameMs,
+    simTime: () => state.time,
     outfit: () => JSON.parse(JSON.stringify(outfit)),
+    grabbing: () => !!state.grab,
+    tightsActive: () => !!tights.sim,
+    skirtVisible: () => skirtMesh.visible,
+    dressVisible: () => !!(dressMesh && dressMesh.visible),
+    hemHeight() {
+      const c = wearing().cloth, first = (c.rows - 1) * c.columns;
+      let y = 0;
+      for (let j = 0; j < c.columns; j++) y += c.cloth.x[(first + j) * 3 + 1];
+      return y / c.columns;
+    },
+    cutHidden: () => cutHidden(stage.camera, rig.cutY, rig.cutRadius),
+    screenOf(x, y, z) {
+      const r = canvas.getBoundingClientRect();
+      v.set(x, y, z).project(stage.camera);
+      return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
+    },
+    thighPoint() {
+      let best = 0, bd = Infinity;
+      for (let i = 0; i < tights.n; i++) {
+        const d = Math.hypot(tights.x[i * 3] - 0.09, tights.x[i * 3 + 1] - 0.56, tights.x[i * 3 + 2] - 0.3);
+        if (d < bd) { bd = d; best = i; }
+      }
+      return [...tights.x.subarray(best * 3, best * 3 + 3)];
+    },
+    hemPoint() {
+      const c = wearing().cloth, x = c.cloth.x, first = (c.rows - 3) * c.columns;   // just above the hem
+      let best = first;
+      for (let j = 0; j < c.columns; j++) {
+        const i = first + j;
+        if (x[i * 3 + 2] + 0.3 * x[i * 3] > x[best * 3 + 2] + 0.3 * x[best * 3]) best = i;
+      }
+      return [...x.subarray(best * 3, best * 3 + 3)];
+    },
   };
 }
 
