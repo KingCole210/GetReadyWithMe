@@ -1,6 +1,6 @@
 // Materials and the textures they use, all generated at load (no image files).
 import * as THREE from 'three';
-import { tightsCoverage } from './tights.js';
+import { tightsCoverage, pantyCoverage, toeCoverage } from './tights.js';
 
 // ---- generated textures ----
 
@@ -208,28 +208,40 @@ export function makeBriefsMaterial(color) {
 }
 export function makeBindingMaterial(color) {
   const m = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(color).multiplyScalar(0.92), roughness: 0.55, sheen: 0.8, sheenRoughness: 0.4, sheenColor: lighten(color, 0.45),
+    color: new THREE.Color(color).multiplyScalar(0.92), roughness: 0.6, sheen: 0.45, sheenRoughness: 0.5, sheenColor: lighten(color, 0.25),
   });
   m.onBeforeCompile = shader => shadeUnderSkirt(shader);
   return m;
 }
 
-export function makeTightsMaterial({ color, denier, top }) {
+export function makeTightsMaterial({ color, denier, top, crotch }) {
   const m = new THREE.MeshPhysicalMaterial({
     color, transparent: true, depthWrite: false, roughness: 0.46,
     sheen: 0.35, sheenRoughness: 0.5, sheenColor: lighten(color, 0.3), specularIntensity: 0.3,
   });
-  m.userData.uniforms = { uCoverage: { value: tightsCoverage(denier) }, uTop: { value: top } };
+  m.userData.uniforms = {
+    uCoverage: { value: tightsCoverage(denier) }, uTop: { value: top }, uCrotch: { value: crotch },
+    uPanty: { value: pantyCoverage(denier) }, uToe: { value: toeCoverage(denier) },
+  };
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, m.userData.uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float stretch;\nattribute vec2 metric;\nattribute float torn;\nattribute vec2 ladder;\nvarying float vStretch;\nvarying vec2 vMetric;\nvarying float vTorn;\nvarying vec2 vLadder;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvStretch = stretch;\nvMetric = metric;\nvTorn = torn;\nvLadder = ladder;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uCoverage;\nuniform float uTop;\nvarying float vStretch;\nvarying vec2 vMetric;\nvarying float vTorn;\nvarying vec2 vLadder;')
+      .replace('#include <common>', '#include <common>\nuniform float uCoverage;\nuniform float uTop;\nuniform float uCrotch;\nuniform float uPanty;\nuniform float uToe;\nvarying float vStretch;\nvarying vec2 vMetric;\nvarying float vTorn;\nvarying vec2 vLadder;')
       .replace('#include <opaque_fragment>', `
         if (vTorn > 0.5) discard;                                                     // a hole or a ladder
-        float cover = uCoverage / max(1.0, vStretch);
+        // Real sheer tights: a denser panty over the hips, ending in a line round the top of each
+        // thigh (a little lower on the outside), with a fine seam up the middle; a denser toe.
+        float ax = abs(vWorld.x);
+        float pantyLine = uCrotch - 0.05 + 0.025 * smoothstep(0.03, 0.17, ax);
+        float panty = smoothstep(pantyLine - 0.0015, pantyLine + 0.0015, vWorld.y);
+        float toe = smoothstep(0.112, 0.122, vWorld.z) * (1.0 - smoothstep(0.045, 0.055, vWorld.y));
+        float base = max(uCoverage, max(uPanty * panty, uToe * toe));
+        base = mix(base, 0.97, panty * (1.0 - smoothstep(0.0004, 0.0009, ax)) * step(uCrotch - 0.03, vWorld.y));   // centre seam
+        base = mix(base, min(1.0, base + 0.12), (1.0 - smoothstep(0.0, 0.0012, abs(vWorld.y - pantyLine - 0.002))) * step(0.03, ax));   // edge of the panty
+        float cover = base / max(1.0, vStretch);
         cover = mix(cover, 0.92, smoothstep(0.22, 0.5, vTorn) * 0.7);                  // the knit rolls at a torn edge
         if (vLadder.y > 0.25) {                                                        // a ladder: one column of loops has dropped
           float d = abs(vMetric.x - vLadder.x / vLadder.y), on = smoothstep(0.25, 0.6, vLadder.y);
@@ -238,7 +250,9 @@ export function makeTightsMaterial({ color, denier, top }) {
           cover = mix(cover, min(1.0, cover * 1.4), on * smoothstep(0.0012, 0.002, d) * (1.0 - smoothstep(0.002, 0.0032, d)));
           cover = mix(cover, 0.04 + 0.22 * rung, on * (1.0 - smoothstep(0.0012, 0.0021, d)));
         }
-        cover = mix(cover, 0.95, smoothstep(uTop - 0.032, uTop - 0.02, vWorld.y));     // knitted waistband
+        // Knitted waistband: an opaque ribbed band with a rolled top edge.
+        float band = smoothstep(uTop - 0.026, uTop - 0.0235, vWorld.y);
+        cover = mix(cover, 0.95 + 0.04 * sin(vMetric.x * 6.2832 / 0.0016), band);
         float cosV = abs(dot(normalize(normal), normalize(vViewPosition)));
         float seen = 1.0 - pow(1.0 - clamp(cover, 0.0, 0.995), 1.0 / max(cosV, 0.08));
         vec2 k = vMetric * vec2(1500.0, 1250.0);                                      // knit loops, ~0.7 mm
@@ -256,6 +270,8 @@ export function setTightsLook(m, { color, denier }) {
   m.color.set(color);
   m.sheenColor.copy(lighten(color, 0.3));
   m.userData.uniforms.uCoverage.value = tightsCoverage(denier);
+  m.userData.uniforms.uPanty.value = pantyCoverage(denier);
+  m.userData.uniforms.uToe.value = toeCoverage(denier);
 }
 
 export function makeSkirtMaterial(look) {

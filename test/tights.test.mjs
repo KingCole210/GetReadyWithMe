@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildBody } from '../src/body.js';
 import {
-  tightsCoverage, stretchedCoverage, grazingCoverage,
+  tightsCoverage, stretchedCoverage, grazingCoverage, pantyCoverage, toeCoverage,
   buildTights, pinchTights, moveTightsPinch, releaseTights, stepTights, MAX_PULL,
   setTightsRips, mendTights, liveIndices, tornShade, ladderShade,
 } from '../src/tights.js';
@@ -343,4 +343,13 @@ test('a piece torn right out does not hang in the hole after letting go', () => 
     if (!t.torn[f] && !seen[t.faces[f * 3]] && !seen[t.faces[f * 3 + 1]] && !seen[t.faces[f * 3 + 2]]) loose++;
   }
   assert.equal(loose, 0, `${loose} loose faces left in the hole`);
+});
+
+test('like real sheer tights, the top over the hips and the toe are knit denser than the leg', () => {
+  for (const d of [10, 20, 40]) {
+    assert.ok(pantyCoverage(d) > tightsCoverage(d) + 0.08, `${d}D panty ${pantyCoverage(d).toFixed(2)}`);
+    assert.ok(toeCoverage(d) > tightsCoverage(d) + 0.08, `${d}D toe ${toeCoverage(d).toFixed(2)}`);
+  }
+  for (const d of [10, 20, 40, 80]) assert.ok(pantyCoverage(d) < 0.97 && toeCoverage(d) < 0.98);
+  assert.ok(pantyCoverage(10) < pantyCoverage(40), 'thicker tights, thicker top');
 });

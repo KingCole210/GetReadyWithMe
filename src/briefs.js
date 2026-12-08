@@ -145,12 +145,16 @@ export function buildBriefs(body) {
   }
   const bandPos = new Float32Array(band.positions), bandIdx = new Uint32Array(band.indices);
 
-  // How far the tights must sit off the skin to pass over the briefs, per skin point.
+  // How far the tights must sit off the skin to pass over the briefs, per skin point: the
+  // fabric's height, plus the elastic's thickness under the bindings (a vertex's neighbours too,
+  // since a binding lies a centimetre in from the edge).
+  const underBinding = Uint8Array.from(onEdge);
+  for (let i = 0; i < n; i++) if (onEdge[i]) for (const j of nb[i]) underBinding[j] = 1;
   const lift = new Float32Array(nClosed);
   verts.forEach((v, i) => {
     if (v.closed < 0) return;
     const p = i * 3, s = (x[p] - v.p[0]) * restN[p] + (x[p + 1] - v.p[1]) * restN[p + 1] + (x[p + 2] - v.p[2]) * restN[p + 2];
-    lift[v.closed] = Math.max(lift[v.closed], s + (onEdge[i] ? BINDING.waist[1] : 0));
+    lift[v.closed] = Math.max(lift[v.closed], s + (underBinding[i] ? BINDING.waist[1] + 0.0008 : 0));
   });
   for (let c = 0; c < nClosed; c++) lift[c] = lift[find(c)];   // both sides of the midline seam
 

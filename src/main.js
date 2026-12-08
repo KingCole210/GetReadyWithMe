@@ -88,7 +88,7 @@ function start() {
 
   const tightsTop = 0.99 + (body.cutY - 1.1);
   const tights = buildTights(body, { stretchiness: config.tights.stretchiness, topY: tightsTop, lift: briefsCut.lift });
-  const tightsMat = makeTightsMaterial({ color: outfit.legwear.color, denier: outfit.legwear.denier, top: tightsTop });
+  const tightsMat = makeTightsMaterial({ color: outfit.legwear.color, denier: outfit.legwear.denier, top: tightsTop, crotch: body.crotchY });
   const tightsMesh = new THREE.Mesh(
     geometry({ ...tights, uvs: null }, { metric: [tights.metric, 2], stretch: [tights.renderStretch, 1], torn: [new Float32Array(tights.toParticle.length), 1], ladder: [new Float32Array(tights.toParticle.length * 2), 2] }, true),
     tightsMat,

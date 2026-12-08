@@ -36,6 +36,10 @@ function random(seed) {
 
 export const tightsCoverage = denier => 1 - Math.exp(-0.04 * denier);   // how much of the skin the knit hides
 export const stretchedCoverage = (c, areaRatio) => c / Math.max(1, areaRatio);
+// Sheer tights are knit denser over the hips (the panty) and at the toe: about 2.5x and 3x the
+// leg's denier, within the range real tights use.
+export const pantyCoverage = d => tightsCoverage(Math.min(70, Math.max(d * 2.5, 40)));
+export const toeCoverage = d => tightsCoverage(Math.min(90, Math.max(d * 3, 45)));
 export const grazingCoverage = (c, cosView) => 1 - Math.pow(1 - c, 1 / Math.max(cosView, 0.08));
 
 const triArea = (p, a, b, c) => {
