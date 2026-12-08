@@ -40,8 +40,9 @@ export function setAttach(cloth, indices, compliance) {
 }
 
 // Grabbed particles keep their offset from the anchor and follow the target.
-// The target never strays more than maxDist from the anchor.
-export function grab(cloth, indices, weights, anchor, { compliance = 0, maxDist = 0.5 } = {}) {
+// The target never strays more than maxDist from the anchor. With `reach`, fabric too far
+// from the target along its own path is dragged along; turn it off for cloth pinned elsewhere.
+export function grab(cloth, indices, weights, anchor, { compliance = 0, maxDist = 0.5, reach = true } = {}) {
   const off = new Float32Array(indices.length * 3);
   for (let k = 0; k < indices.length; k++) {
     const i = indices[k];
@@ -53,7 +54,7 @@ export function grab(cloth, indices, weights, anchor, { compliance = 0, maxDist 
   cloth.grabbed = {
     idx: Uint32Array.from(indices), wt: Float32Array.from(weights), off,
     anchor: [...anchor], target: [...anchor], compliance, maxDist,
-    reach: pathLengths(cloth, indices, anchor),
+    reach: reach ? pathLengths(cloth, indices, anchor) : null,
   };
   const r = cloth.grabbed.reach;
   if (r) {
@@ -71,11 +72,13 @@ function pathLengths(cloth, indices, anchor) {
   const { n, rest, dist } = cloth;
   if (!dist.limited) return null;
   const adjStart = new Uint32Array(n + 1), cnt = new Uint32Array(n);
-  for (let c = 0; c < dist.a.length; c++) { cnt[dist.a[c]]++; cnt[dist.b[c]]++; }
+  const limitedEdge = c => dist.max[c] !== Infinity;   // only edges that cannot stretch freely bound the reach
+  for (let c = 0; c < dist.a.length; c++) if (limitedEdge(c)) { cnt[dist.a[c]]++; cnt[dist.b[c]]++; }
   for (let i = 0; i < n; i++) adjStart[i + 1] = adjStart[i] + cnt[i];
   const adj = new Uint32Array(adjStart[n]), adjLen = new Float32Array(adjStart[n]), fill = adjStart.slice(0, n);
   let ratio = Infinity;
   for (let c = 0; c < dist.a.length; c++) {
+    if (!limitedEdge(c)) continue;
     const i = dist.a[c], j = dist.b[c];
     adj[fill[i]] = j; adjLen[fill[i]++] = dist.len[c];
     adj[fill[j]] = i; adjLen[fill[j]++] = dist.len[c];
@@ -122,12 +125,13 @@ function pack(cloth) {
     a: Uint32Array.from(B.a), b: Uint32Array.from(B.b), len: Float32Array.from(B.len),
     comp: Float32Array.from(B.comp), max: Float32Array.from(B.max),
     limited: B.max.some(Number.isFinite),
+    limitedIdx: Uint32Array.from(B.max.map((m, c) => (Number.isFinite(m) ? c : -1)).filter(c => c >= 0)),
   };
   cloth.slW = new Float32Array(cloth.n);
 }
 
 export function stepCloth(cloth, dt, opts = {}) {
-  const { substeps = 8, gravity = [0, -9.81, 0], damping = 2, collide, force } = opts;
+  const { substeps = 8, gravity = [0, -9.81, 0], damping = 2, collide, force, polish = 1, strainPasses = 8 } = opts;
   dt = Math.min(dt, 1 / 30);
   if (!(dt > 0)) return;
   pack(cloth);
@@ -138,7 +142,7 @@ export function stepCloth(cloth, dt, opts = {}) {
   // Inverse masses for strain limiting: the core of a grab holds firm.
   const slW = cloth.slW;
   for (let i = 0; i < n; i++) slW[i] = active[i] ? w[i] : 0;
-  if (g) for (let k = 0; k < g.idx.length; k++) if (g.wt[k] >= 0.99) slW[g.idx[k]] = 0;
+  if (g && g.compliance === 0) for (let k = 0; k < g.idx.length; k++) if (g.wt[k] >= 0.99) slW[g.idx[k]] = 0;
 
   for (let s = 0; s < substeps; s++) {
     if (force) force(cloth, h);
@@ -152,11 +156,11 @@ export function stepCloth(cloth, dt, opts = {}) {
       x[p] += vx * h; x[p + 1] += vy * h; x[p + 2] += vz * h;
     }
 
-    // Distance constraints, swept forwards and backwards on alternate substeps.
+    // Distance constraints, always in the same order: alternating sweeps ping-pong between
+    // two unconverged states and turn the difference into jitter.
     const { a, b, len, comp, max } = dist;
-    const m = a.length, back = s & 1;
-    for (let q = 0; q < m; q++) {
-      const c = back ? m - 1 - q : q;
+    const m = a.length;
+    for (let c = 0; c < m; c++) {
       const i = a[c], j = b[c];
       const wi = active[i] ? w[i] : 0, wj = active[j] ? w[j] : 0;
       if (wi + wj === 0) continue;
@@ -190,35 +194,38 @@ export function stepCloth(cloth, dt, opts = {}) {
       }
     }
 
-    // Strain limiting: no edge may pass its maximum length.
-    if (dist.limited) {
-      for (let pass = 0; pass < 24; pass++) {
-        if (g && g.reach) pullWithinReach(cloth, g);
-        let worst = 0;
-        const rev = pass & 1, order = g && g.order;
-        for (let q = 0; q < m; q++) {
-          const c = order ? order[q] : rev ? m - 1 - q : q;
-          const lim = max[c];
-          if (lim === Infinity) continue;
-          const i = a[c], j = b[c];
-          let wi = slW[i], wj = slW[j];
-          if (order) { const ri = g.reach[i], rj = g.reach[j]; if (ri < rj && wj > 0) wi = 0; else if (rj < ri && wi > 0) wj = 0; }
-          const pi = i * 3, pj = j * 3;
-          const dx = x[pj] - x[pi], dy = x[pj + 1] - x[pi + 1], dz = x[pj + 2] - x[pi + 2];
-          const l = Math.sqrt(dx * dx + dy * dy + dz * dz);
-          if (l <= lim || wi + wj === 0) continue;
-          worst = Math.max(worst, l / lim - 1);
-          const k = (l - lim) / l / (wi + wj);
-          x[pi] += wi * k * dx; x[pi + 1] += wi * k * dy; x[pi + 2] += wi * k * dz;
-          x[pj] -= wj * k * dx; x[pj + 1] -= wj * k * dy; x[pj + 2] -= wj * k * dz;
+    // Strain limiting then collisions; `polish` repeats the pair so both hold at once.
+    for (let it = 0; it < polish; it++) {
+      // Strain limiting: no edge may pass its maximum length.
+      if (dist.limited) {
+        const lidx = dist.limitedIdx, order = g && g.order, count = order ? m : lidx.length;
+        for (let pass = 0; pass < strainPasses; pass++) {
+          if (g && g.reach) pullWithinReach(cloth, g);
+          let worst = 0;
+          for (let q = 0; q < count; q++) {
+            const c = order ? order[q] : lidx[q];   // fixed order: alternating passes ping-pong
+            const lim = max[c];
+            if (lim === Infinity) continue;
+            const i = a[c], j = b[c];
+            let wi = slW[i], wj = slW[j];
+            if (order) { const ri = g.reach[i], rj = g.reach[j]; if (ri < rj && wj > 0) wi = 0; else if (rj < ri && wi > 0) wj = 0; }
+            const pi = i * 3, pj = j * 3;
+            const dx = x[pj] - x[pi], dy = x[pj + 1] - x[pi + 1], dz = x[pj + 2] - x[pi + 2];
+            const l = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (l <= lim || wi + wj === 0) continue;
+            worst = Math.max(worst, l / lim - 1);
+            const k = (l - lim) / l / (wi + wj);
+            x[pi] += wi * k * dx; x[pi + 1] += wi * k * dy; x[pi + 2] += wi * k * dz;
+            x[pj] -= wj * k * dx; x[pj + 1] -= wj * k * dy; x[pj + 2] -= wj * k * dz;
+          }
+          if (worst < 1e-3) break;
         }
-        if (worst < 1e-4) break;
+      } else if (g && g.reach) {
+        pullWithinReach(cloth, g);
       }
-    } else if (g && g.reach) {
-      pullWithinReach(cloth, g);
-    }
 
-    if (collide) collide(cloth);
+      if (collide) collide(cloth);
+    }
 
     const inv = 1 / h;
     for (let i = 0; i < n; i++) {

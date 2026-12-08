@@ -1,0 +1,382 @@
+// Pleated skirt: rings of knife pleats (a long visible face, a short return) hung from a
+// stitched-down waistband. Woven fabric barely stretches; the pleats open when pulled and
+// fold back because skip-one constraints remember their creases.
+import { createCloth, addDistances, grab, setGrabTarget, releaseGrab, stepCloth } from './cloth.js';
+import { clamp, lerp, smoothstep } from './mathx.js';
+
+const ROW_STEP = 0.02;      // metres between rows
+const STITCH = 0.05;        // stitched-down pleats below the waistband (pinned)
+const MARGIN = 0.006;       // skirt sits this far off the skin (tights fit under)
+const FLOOR = 0.002;
+const FACE = 0.9;           // share of each pleat taken by the visible face
+const DAMPING = 3;          // air and fabric damping: swings, then settles in a couple of seconds
+const STEP = { substeps: 4, polish: 1, strainPasses: 3 };   // phone budget
+const HELD = { substeps: 4, polish: 3, strainPasses: 8 };   // while a hand pulls, hold the weave harder
+const HAND_SPEED = 3.6;     // m/s: the held point chases the finger no faster than this
+const HOLD = 0.03;          // fingertip reach on the fabric
+const MAX_TUG = 0.18;       // furthest a tug can take the fabric from where it was grabbed
+
+// The body's cross-section at height y as a radial profile: radius per angle bin around (0, cz).
+const BINS = 128;
+function bodyProfile(body, y) {
+  const ring = body.rings[0], N = body.segments, H = body.horizontalRings;
+  const f = clamp((body.cutY - y) / body.ringStep, 0, H - 1.0001);
+  const i = Math.floor(f), t = f - i;
+  const pts = [];
+  let front = -Infinity, back = Infinity;
+  for (let k = 0; k < N; k++) {
+    const a = (i * N + k) * 2, b = ((i + 1) * N + k) * 2;
+    const x = lerp(ring.poly[a], ring.poly[b], t), z = lerp(ring.poly[a + 1], ring.poly[b + 1], t);
+    pts.push([x, z], [-x, z]);
+    front = Math.max(front, z); back = Math.min(back, z);
+  }
+  const cz = (front + back) / 2, R = new Float32Array(BINS);
+  for (const [x, z] of pts) {
+    const th = Math.atan2(z - cz, x), bin = ((Math.round((th / (2 * Math.PI)) * BINS) % BINS) + BINS) % BINS;
+    R[bin] = Math.max(R[bin], Math.hypot(x, z - cz));
+  }
+  // fill gaps and widen by one bin either side so nothing slips between samples
+  const out = new Float32Array(BINS);
+  for (let b = 0; b < BINS; b++) {
+    let m = 0;
+    for (let d = -2; d <= 2; d++) m = Math.max(m, R[(b + d + BINS) % BINS]);
+    out[b] = m;
+  }
+  return { cz, R: out };
+}
+
+// Depth of a pleat whose fabric is `width` wide when its sector of the ring is `sector` wide.
+function pleatDepth(sector, width) {
+  const len = d => Math.hypot(FACE * sector, d) + Math.hypot((1 - FACE) * sector, d);
+  if (width <= len(0)) return 0;
+  let lo = 0, hi = width;
+  for (let it = 0; it < 40; it++) { const mid = (lo + hi) / 2; if (len(mid) < width) lo = mid; else hi = mid; }
+  return (lo + hi) / 2;
+}
+
+export function buildSkirt(body, { pleats = 16, length = 0.40, waistY = 1.04, perPleat = 5 } = {}) {
+  const M = pleats * perPleat;
+  const rows = Math.max(8, Math.round(length / ROW_STEP) + 1);
+
+  // Ring outline per row: the body's own cross-section pushed outward, never shrinking on the
+  // way down, far enough out that even the inner fold of a pleat clears the skin.
+  const radiusAt = (R, th) => {
+    const f = (((th / (2 * Math.PI)) * BINS) % BINS + BINS) % BINS, i = Math.floor(f), t = f - i;
+    return lerp(R[i], R[(i + 1) % BINS], t);
+  };
+  const mid = (o, th) => {
+    const r = radiusAt(o.R, th) + o.clear;
+    return [r * Math.cos(th), o.cz + r * Math.sin(th)];
+  };
+  const perimeterOf = o => {
+    let p = 0, prev = mid(o, 0);
+    for (let k = 1; k <= 256; k++) { const q = mid(o, (k / 256) * 2 * Math.PI); p += Math.hypot(q[0] - prev[0], q[1] - prev[1]); prev = q; }
+    return p;
+  };
+  const sections = [];
+  let envR = new Float32Array(BINS), envCz = 0;
+  for (let r = 0; r < rows; r++) {
+    const t = r / (rows - 1), y = waistY - length * t;
+    const prof = bodyProfile(body, y);
+    if (r === 0) envCz = prof.cz;
+    // re-centre this profile on the waist centre and keep the larger radius per bin
+    const next = new Float32Array(BINS);
+    for (let b = 0; b < BINS; b++) {
+      const th = (b / BINS) * 2 * Math.PI, rr = radiusAt(prof.R, th);
+      const x = rr * Math.cos(th), z = prof.cz + rr * Math.sin(th);
+      const th2 = Math.atan2(z - envCz, x), b2 = ((Math.round((th2 / (2 * Math.PI)) * BINS) % BINS) + BINS) % BINS;
+      next[b2] = Math.max(next[b2], Math.hypot(x, z - envCz));
+    }
+    for (let b = 0; b < BINS; b++) {
+      let m = envR[b];
+      for (let d = -2; d <= 2; d++) m = Math.max(m, next[(b + d + BINS) % BINS]);
+      envR[b] = m;
+    }
+    sections.push({ t, y, stitched: waistY - y < STITCH - 1e-9, R: new Float32Array(envR) });
+  }
+  // a gentle angular blur keeps the outline smooth
+  for (const sec of sections) {
+    const src = sec.R, out = new Float32Array(BINS);
+    for (let b = 0; b < BINS; b++) {
+      let sum = 0, wsum = 0;
+      for (let d = -4; d <= 4; d++) { const wt = 5 - Math.abs(d); sum += src[(b + d + BINS) % BINS] * wt; wsum += wt; }
+      out[b] = Math.max(src[b], sum / wsum);
+    }
+    sec.R = out;
+  }
+  const shape = (sec, clear) => ({ y: sec.y, cz: envCz, R: sec.R, clear });
+  const base = sec => 0.006 + 0.06 * smoothstep(0, 1, sec.t);
+  const hemSector = perimeterOf(shape(sections[rows - 1], base(sections[rows - 1]))) / pleats;
+  const width = hemSector * 1.12;     // fabric per pleat below the stitching: still folded at the hem
+  const outline = [], depths = [];
+  for (const sec of sections) {
+    let clear = base(sec), depth = 0.004;
+    for (let it = 0; it < 4; it++) {
+      depth = sec.stitched ? 0.004 : pleatDepth(perimeterOf(shape(sec, clear)) / pleats, width);
+      clear = Math.max(base(sec), depth / 2 + MARGIN + 0.004);
+    }
+    outline.push(shape(sec, clear));
+    depths.push(depth);
+  }
+
+  const rest = new Float32Array(rows * M * 3), w = new Float32Array(rows * M).fill(1);
+  let lastPinned = 0;
+  for (let r = 0; r < rows; r++) {
+    const o = outline[r], stitched = sections[r].stitched, depth = depths[r];
+    if (stitched) lastPinned = r;
+    for (let p = 0; p < pleats; p++) {
+      for (let j = 0; j < perPleat; j++) {
+        const frac = (j / (perPleat - 1)) * FACE;
+        const th = ((p + frac) / pleats) * 2 * Math.PI;
+        const [mx, mz] = mid(o, th);
+        const nx = Math.cos(th), nz = Math.sin(th);
+        const off = -depth / 2 + (depth * frac) / FACE;
+        const i = r * M + p * perPleat + j;
+        rest[i * 3] = mx + nx * off; rest[i * 3 + 1] = o.y; rest[i * 3 + 2] = mz + nz * off;
+        if (stitched) w[i] = 0;
+      }
+    }
+  }
+
+  // Collision tables: the body's radial profile every centimetre down the skirt's reach.
+  const colTop = waistY + 0.01, colBottom = Math.max(body.landmarks.ankle + 0.01, waistY - length - 0.12);
+  const colRows = Math.max(2, Math.ceil((colTop - colBottom) / 0.01) + 1);
+  const colR = new Float32Array(colRows * BINS);
+  for (let q = 0; q < colRows; q++) {
+    const y = colTop - ((colTop - colBottom) * q) / (colRows - 1);
+    const prof = bodyProfile(body, y);
+    for (let b = 0; b < BINS; b++) {
+      // re-centre on the waist centre so every row shares one axis
+      const th = (b / BINS) * 2 * Math.PI;
+      let best = 0;
+      for (let b2 = 0; b2 < BINS; b2++) {
+        const t2 = (b2 / BINS) * 2 * Math.PI, rr = prof.R[b2];
+        const x = rr * Math.cos(t2), z = prof.cz + rr * Math.sin(t2) - envCz;
+        const d = Math.abs(((Math.atan2(z, x) - th + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+        if (d <= (1.5 * 2 * Math.PI) / BINS) best = Math.max(best, Math.hypot(x, z));
+      }
+      colR[q * BINS + b] = best;
+    }
+  }
+
+  const cloth = createCloth(rest, w);
+  const at = (r, j) => r * M + ((j + M) % M);
+  const structural = [], shear = [], bendRing = [], bendDown = [];
+  for (let r = 0; r < rows; r++) {
+    for (let j = 0; j < M; j++) {
+      structural.push(at(r, j), at(r, j + 1));
+      bendRing.push(at(r, j), at(r, j + 2));
+      if (r + 1 < rows) {
+        structural.push(at(r, j), at(r + 1, j));
+        shear.push(at(r, j), at(r + 1, j + 1), at(r, j + 1), at(r + 1, j));
+      }
+      if (r + 2 < rows) bendDown.push(at(r, j), at(r + 2, j));
+    }
+  }
+  addDistances(cloth, Uint32Array.from(structural), 1e-8, 0.015);   // woven: barely stretches
+  addDistances(cloth, Uint32Array.from(shear), 1e-6);
+  addDistances(cloth, Uint32Array.from(bendRing), 2e-5);
+  addDistances(cloth, Uint32Array.from(bendDown), 1e-5);
+
+  // How far each particle hangs from the stitching along its column (bounds a tug).
+  const tetherTo = new Int32Array(rows * M).fill(-1), tetherLen = new Float32Array(rows * M);
+  for (let j = 0; j < M; j++) {
+    let len = 0;
+    for (let r = lastPinned + 1; r < rows; r++) {
+      const a = at(r - 1, j) * 3, b = at(r, j) * 3;
+      len += Math.hypot(rest[a] - rest[b], rest[a + 1] - rest[b + 1], rest[a + 2] - rest[b + 2]);
+      tetherTo[at(r, j)] = at(lastPinned, j);
+      tetherLen[at(r, j)] = len * 1.01;
+    }
+  }
+
+  // Render layout: the first column is repeated so the plaid wraps cleanly.
+  const M1 = M + 1, RV = rows * M1;
+  const toParticle = new Uint32Array(RV), uvs = new Float32Array(RV * 2);
+  for (let r = 0; r < rows; r++) {
+    for (let j = 0; j <= M; j++) {
+      const rv = r * M1 + j, p = at(r, j);
+      toParticle[rv] = p;
+      let v = 0;
+      for (let q = 1; q <= r; q++) {
+        const a = at(q - 1, j) * 3, b = at(q, j) * 3;
+        v += Math.hypot(rest[a] - rest[b], rest[a + 1] - rest[b + 1], rest[a + 2] - rest[b + 2]);
+      }
+      uvs[rv * 2] = (j / M) * width * pleats;
+      uvs[rv * 2 + 1] = v;
+    }
+  }
+  const tris = [], faces = [];
+  for (let r = 0; r < rows - 1; r++) {
+    for (let j = 0; j < M; j++) {
+      const a = r * M1 + j, b = a + 1, c = a + M1, d = c + 1;
+      tris.push(a, b, c, b, d, c);
+      const pa = at(r, j), pb = at(r, j + 1), pc = at(r + 1, j), pd = at(r + 1, j + 1);
+      faces.push(pa, pb, pc, pb, pd, pc);
+    }
+  }
+
+  const s = {
+    cloth, rows, columns: M, pleats, perPleat, waistY, length, lastPinned,
+    structural: Uint32Array.from(structural),
+    tetherTo, tetherLen, outline,
+    collider: { top: colTop, step: (colTop - colBottom) / (colRows - 1), rows: colRows, R: colR, cz: envCz },
+    faces: Uint32Array.from(faces),
+    toParticle, uvs, indices: Uint32Array.from(tris),
+    positions: new Float32Array(RV * 3), normals: new Float32Array(RV * 3), ao: new Float32Array(RV).fill(1),
+    pnormals: new Float32Array(rows * M * 3), pao: new Float32Array(rows * M),
+    pinch: null,
+    body,
+  };
+  // Let it drop and settle before anyone sees it.
+  for (let f = 0; f < 90; f++) stepCloth(cloth, 1 / 60, { ...STEP, damping: 6, collide: () => collideAll(s) });
+  cloth.v.fill(0);
+  refresh(s);
+  return s;
+}
+
+// Keep every free particle outside the body's radial profile at its height (fast: no polygons).
+function collideAll(s) {
+  const { x, w, n } = s.cloth, C = s.collider, R = C.R;
+  for (let i = 0; i < n; i++) {
+    if (w[i] === 0) continue;
+    const p = i * 3;
+    if (x[p + 1] < FLOOR) x[p + 1] = FLOOR;
+    const f = (C.top - x[p + 1]) / C.step;
+    if (f < 0 || f > C.rows - 1) continue;
+    const q = Math.min(Math.floor(f), C.rows - 2), t = f - q;
+    const dx = x[p], dz = x[p + 2] - C.cz, r = Math.sqrt(dx * dx + dz * dz);
+    const bf = (((Math.atan2(dz, dx) / (2 * Math.PI)) * BINS) % BINS + BINS) % BINS;
+    const b = Math.floor(bf), u = bf - b, b1 = (b + 1) % BINS;
+    const ra = R[q * BINS + b] + (R[q * BINS + b1] - R[q * BINS + b]) * u;
+    const rb = R[(q + 1) * BINS + b] + (R[(q + 1) * BINS + b1] - R[(q + 1) * BINS + b]) * u;
+    const limit = ra + (rb - ra) * t + MARGIN;
+    if (r < limit) {
+      if (r < 1e-9) { x[p] = limit; continue; }
+      x[p] = (dx / r) * limit; x[p + 2] = C.cz + (dz / r) * limit;
+    }
+  }
+}
+
+// Wind pushes each triangle along its normal: dv = K * vn * |vn| * dt per corner, where vn is
+// the air speed across the triangle (fabric light enough to lift at a breeze).
+const WIND_K = 0.35;
+function applyWind(s, dt, strength, time) {
+  const { x, v, w } = s.cloth, F = s.faces;
+  const gust = 0.6 + 0.25 * Math.sin(time * 1.3) + 0.2 * Math.sin(time * 3.1 + 1.7) * Math.sin(time * 0.7);
+  const speed = 2.4 * strength * gust;
+  const wx = 0.35 * speed, wz = -0.94 * speed, wy = 0.12 * speed * Math.sin(time * 0.9);
+  for (let f = 0; f < F.length; f += 3) {
+    const a = F[f], b = F[f + 1], c = F[f + 2];
+    const ux = x[b * 3] - x[a * 3], uy = x[b * 3 + 1] - x[a * 3 + 1], uz = x[b * 3 + 2] - x[a * 3 + 2];
+    const qx = x[c * 3] - x[a * 3], qy = x[c * 3 + 1] - x[a * 3 + 1], qz = x[c * 3 + 2] - x[a * 3 + 2];
+    let nx = uy * qz - uz * qy, ny = uz * qx - ux * qz, nz = ux * qy - uy * qx;
+    const len = Math.hypot(nx, ny, nz);
+    if (len < 1e-12) continue;
+    nx /= len; ny /= len; nz /= len;
+    const vn = (wx - (v[a * 3] + v[b * 3] + v[c * 3]) / 3) * nx
+      + (wy - (v[a * 3 + 1] + v[b * 3 + 1] + v[c * 3 + 1]) / 3) * ny
+      + (wz - (v[a * 3 + 2] + v[b * 3 + 2] + v[c * 3 + 2]) / 3) * nz;
+    const dv = WIND_K * vn * Math.abs(vn) * dt;
+    for (const p of [a, b, c]) {
+      if (w[p] === 0) continue;
+      v[p * 3] += nx * dv; v[p * 3 + 1] += ny * dv; v[p * 3 + 2] += nz * dv;
+    }
+  }
+}
+
+function refresh(s) {
+  const { x, n } = s.cloth, M = s.columns, F = s.faces, pn = s.pnormals, pao = s.pao;
+  pn.fill(0);
+  for (let f = 0; f < F.length; f += 3) {
+    const a = F[f], b = F[f + 1], c = F[f + 2];
+    const ux = x[b * 3] - x[a * 3], uy = x[b * 3 + 1] - x[a * 3 + 1], uz = x[b * 3 + 2] - x[a * 3 + 2];
+    const qx = x[c * 3] - x[a * 3], qy = x[c * 3 + 1] - x[a * 3 + 1], qz = x[c * 3 + 2] - x[a * 3 + 2];
+    const nx = uy * qz - uz * qy, ny = uz * qx - ux * qz, nz = ux * qy - uy * qx;
+    for (const p of [a, b, c]) { pn[p * 3] += nx; pn[p * 3 + 1] += ny; pn[p * 3 + 2] += nz; }
+  }
+  for (let i = 0; i < n; i++) {
+    const l = Math.hypot(pn[i * 3], pn[i * 3 + 1], pn[i * 3 + 2]) || 1;
+    pn[i * 3] /= l; pn[i * 3 + 1] /= l; pn[i * 3 + 2] /= l;
+    // Fold shading: a vertex sitting inward of its ring neighbours is in a crease.
+    const r = Math.floor(i / M), j = i % M;
+    const a = r * M + ((j + M - 1) % M), b = r * M + ((j + 1) % M);
+    const ox = x[i * 3] - (x[a * 3] + x[b * 3]) / 2, oz = x[i * 3 + 2] - (x[a * 3 + 2] + x[b * 3 + 2]) / 2;
+    const cz = s.outline[r].cz, rx = x[i * 3], rz = x[i * 3 + 2] - cz, rl = Math.hypot(rx, rz) || 1;
+    pao[i] = clamp(1 + ((ox * rx + oz * rz) / rl) * 45, 0.45, 1);
+  }
+  const tp = s.toParticle;
+  for (let rv = 0; rv < tp.length; rv++) {
+    const p = tp[rv];
+    s.positions[rv * 3] = x[p * 3]; s.positions[rv * 3 + 1] = x[p * 3 + 1]; s.positions[rv * 3 + 2] = x[p * 3 + 2];
+    s.normals[rv * 3] = pn[p * 3]; s.normals[rv * 3 + 1] = pn[p * 3 + 1]; s.normals[rv * 3 + 2] = pn[p * 3 + 2];
+    s.ao[rv] = pao[p];
+  }
+}
+
+export function stepSkirt(s, dt, { body, windOn = false, windStrength = 1, time = 0 } = {}) {
+  if (windOn && windStrength > 0) applyWind(s, Math.min(dt, 1 / 30), windStrength, time);
+  const p = s.pinch;
+  if (p) {
+    const d = [0, 1, 2].map(k => p.wanted[k] - p.hand[k]), len = Math.hypot(...d), most = HAND_SPEED * Math.min(dt, 1 / 30);
+    const k = len > most ? most / len : 1;
+    for (let c = 0; c < 3; c++) p.hand[c] += d[c] * k;
+    setGrabTarget(s.cloth, p.hand);
+  }
+  stepCloth(s.cloth, dt, { ...(p ? HELD : STEP), damping: DAMPING, collide: () => collideAll(s) });
+  refresh(s);
+}
+
+export function grabSkirt(s, point) {
+  const { x, w, n } = s.cloth;
+  let core = -1, bd = Infinity;
+  for (let i = 0; i < n; i++) {
+    if (w[i] === 0) continue;
+    const d = (x[i * 3] - point[0]) ** 2 + (x[i * 3 + 1] - point[1]) ** 2 + (x[i * 3 + 2] - point[2]) ** 2;
+    if (d < bd) { bd = d; core = i; }
+  }
+  if (core < 0) return;
+  const c = [x[core * 3], x[core * 3 + 1], x[core * 3 + 2]];
+  const held = [], weights = [];
+  for (let i = 0; i < n; i++) {
+    if (w[i] === 0) continue;
+    const d = Math.hypot(x[i * 3] - c[0], x[i * 3 + 1] - c[1], x[i * 3 + 2] - c[2]);
+    if (d <= HOLD) { held.push(i); weights.push(d < 0.01 ? 1 : 1 - (0.7 * (d - 0.01)) / (HOLD - 0.01)); }
+  }
+  grab(s.cloth, Uint32Array.from(held), Float32Array.from(weights), c, { maxDist: MAX_TUG, reach: false, compliance: 2e-5 });
+  s.pinch = { anchor: c, pin: s.tetherTo[core], reach: s.tetherLen[core] / 1.01 * 1.03, hand: [...c], wanted: [...c] };
+}
+
+export function moveSkirtGrab(s, target) {
+  if (!s.pinch) return;
+  const { pin, reach } = s.pinch, x = s.cloth.x;
+  if (!target.every(Number.isFinite)) return;
+  let t = target;
+  if (pin >= 0) {
+    const dx = target[0] - x[pin * 3], dy = target[1] - x[pin * 3 + 1], dz = target[2] - x[pin * 3 + 2];
+    const d = Math.hypot(dx, dy, dz);
+    if (d > reach) t = [x[pin * 3] + (dx * reach) / d, x[pin * 3 + 1] + (dy * reach) / d, x[pin * 3 + 2] + (dz * reach) / d];
+  }
+  // keep the wanted point within a tug's reach of where the fabric was grabbed
+  const a = s.pinch.anchor, ex = t[0] - a[0], ey = t[1] - a[1], ez = t[2] - a[2], e = Math.hypot(ex, ey, ez);
+  const k = e > MAX_TUG ? MAX_TUG / e : 1;
+  s.pinch.wanted = [a[0] + ex * k, a[1] + ey * k, a[2] + ez * k];
+}
+
+export function releaseSkirt(s) {
+  releaseGrab(s.cloth);
+  s.pinch = null;
+}
+
+function crestPerimeter(s, r) {
+  const { x } = s.cloth, M = s.columns, P = s.perPleat;
+  let total = 0;
+  for (let p = 0; p < s.pleats; p++) {
+    const a = (r * M + p * P + P - 1) * 3, b = (r * M + (((p + 1) % s.pleats) * P + P - 1)) * 3;
+    total += Math.hypot(x[a] - x[b], x[a + 1] - x[b + 1], x[a + 2] - x[b + 2]);
+  }
+  return total;
+}
+
+export const hemPerimeter = s => crestPerimeter(s, s.rows - 1);
+export const waistPerimeter = s => crestPerimeter(s, 0);

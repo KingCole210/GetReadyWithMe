@@ -1,0 +1,139 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildBody, pushOutside } from '../src/body.js';
+import { buildSkirt, grabSkirt, moveSkirtGrab, releaseSkirt, stepSkirt, hemPerimeter, waistPerimeter } from '../src/skirt.js';
+
+const DT = 1 / 60;
+const body = buildBody({}, { segments: 64, ringStep: 0.01 });
+
+function hung(opts = {}) {
+  const s = buildSkirt(body, opts);
+  for (let f = 0; f < 120; f++) stepSkirt(s, DT, { body, time: f * DT });
+  return s;
+}
+// The deepest any particle sits inside the body, in metres.
+function worstPenetration(s) {
+  const x = new Float32Array(s.cloth.x);
+  let worst = 0;
+  for (let i = 0; i < s.cloth.n; i++) {
+    const before = [x[i * 3], x[i * 3 + 2]];
+    if (pushOutside(body, x, i, 0)) worst = Math.max(worst, Math.hypot(x[i * 3] - before[0], x[i * 3 + 2] - before[1]));
+  }
+  return worst;
+}
+function worstStructuralStrain(s) {
+  const { x, rest } = s.cloth, e = s.structural;
+  let worst = 0;
+  for (let k = 0; k < e.length; k += 2) {
+    const i = e[k] * 3, j = e[k + 1] * 3;
+    const l = Math.hypot(x[i] - x[j], x[i + 1] - x[j + 1], x[i + 2] - x[j + 2]);
+    const r = Math.hypot(rest[i] - rest[j], rest[i + 1] - rest[j + 1], rest[i + 2] - rest[j + 2]);
+    if (r > 1e-6) worst = Math.max(worst, l / r - 1);
+  }
+  return worst;
+}
+// A hem particle at the front of the left side, and the outward direction there.
+function frontHem(s) {
+  const first = (s.rows - 1) * s.columns;
+  let best = first;
+  for (let j = 0; j < s.columns; j++) {
+    const i = first + j;
+    if (s.cloth.x[i * 3 + 2] + 0.3 * s.cloth.x[i * 3] > s.cloth.x[best * 3 + 2] + 0.3 * s.cloth.x[best * 3]) best = i;
+  }
+  return best;
+}
+
+test('the skirt has one particle per pleat column per row', () => {
+  const s = buildSkirt(body, { pleats: 16, perPleat: 6 });
+  assert.equal(s.columns, 96);
+  assert.equal(s.cloth.n, 96 * s.rows);
+  assert.ok(s.rows >= 20);
+});
+
+test('the hem is wider than the waistband', () => {
+  const s = buildSkirt(body);
+  assert.ok(hemPerimeter(s) > waistPerimeter(s));
+});
+
+test('a hanging skirt settles and stays outside the body', () => {
+  const s = buildSkirt(body);
+  let before = null, moved = 0;
+  for (let f = 0; f < 120; f++) {
+    if (f === 110) before = new Float32Array(s.cloth.x);
+    stepSkirt(s, DT, { body, time: f * DT });
+  }
+  for (let i = 0; i < s.cloth.x.length; i += 3) {
+    moved = Math.max(moved, Math.hypot(s.cloth.x[i] - before[i], s.cloth.x[i + 1] - before[i + 1], s.cloth.x[i + 2] - before[i + 2]));
+  }
+  assert.ok(moved < 0.0005, `still moving ${moved}`);
+  assert.ok(worstPenetration(s) <= 0.001, `inside the body by ${worstPenetration(s)}`);
+});
+
+test('pulling the hem out opens the pleats, and they fold back after release', () => {
+  const s = hung();
+  const rest = hemPerimeter(s);
+  const i = frontHem(s);
+  const from = [...s.cloth.x.subarray(i * 3, i * 3 + 3)];
+  const out = [from[0], 0, from[2]], len = Math.hypot(...out), dir = out.map(v => v / len);
+  grabSkirt(s, from);
+  for (let f = 1; f <= 40; f++) {
+    const d = 0.1 * Math.min(1, f / 15);
+    moveSkirtGrab(s, from.map((v, k) => v + dir[k] * d));
+    stepSkirt(s, DT, { body, time: f * DT });
+  }
+  assert.ok(hemPerimeter(s) > rest * 1.03, `perimeter ${hemPerimeter(s)} vs ${rest}`);
+  releaseSkirt(s);
+  for (let f = 0; f < 120; f++) stepSkirt(s, DT, { body, time: f * DT });
+  assert.ok(Math.abs(hemPerimeter(s) - rest) <= rest * 0.01, `perimeter ${hemPerimeter(s)} vs ${rest}`);
+});
+
+test('a far target keeps the maths finite and the weave within 3%', () => {
+  const s = hung();
+  const i = frontHem(s);
+  const from = [...s.cloth.x.subarray(i * 3, i * 3 + 3)];
+  grabSkirt(s, from);
+  for (let f = 0; f < 60; f++) {
+    moveSkirtGrab(s, [from[0] + 2, from[1] - 2, from[2] + 2]);
+    stepSkirt(s, DT, { body, time: f * DT });
+  }
+  assert.ok(s.cloth.x.every(Number.isFinite));
+  assert.ok(worstStructuralStrain(s) <= 0.03 + 1e-3, `strain ${worstStructuralStrain(s)}`);
+});
+
+test('a target flicking 2 m every frame keeps the weave within 3%', () => {
+  const s = hung();
+  const i = frontHem(s);
+  const from = [...s.cloth.x.subarray(i * 3, i * 3 + 3)];
+  grabSkirt(s, from);
+  for (let f = 0; f < 60; f++) {
+    const k = f % 2 ? 2 : -2;
+    moveSkirtGrab(s, [from[0] + k, from[1] + k, from[2] - k]);
+    stepSkirt(s, DT, { body, time: f * DT });
+  }
+  assert.ok(s.cloth.x.every(Number.isFinite));
+  assert.ok(worstStructuralStrain(s) <= 0.03 + 1e-3, `strain ${worstStructuralStrain(s)}`);
+});
+
+test('wind moves the skirt without pushing it into the body', () => {
+  const s = hung();
+  const start = new Float32Array(s.cloth.x);
+  let moved = 0;
+  for (let f = 0; f < 60; f++) {
+    stepSkirt(s, DT, { body, windOn: true, windStrength: 1, time: 2 + f * DT });
+    for (let i = 0; i < start.length; i += 3) {
+      moved = Math.max(moved, Math.hypot(s.cloth.x[i] - start[i], s.cloth.x[i + 1] - start[i + 1], s.cloth.x[i + 2] - start[i + 2]));
+    }
+  }
+  assert.ok(moved > 0.005, `moved ${moved}`);
+  assert.ok(worstPenetration(s) <= 0.001, `inside the body by ${worstPenetration(s)}`);
+});
+
+test('render arrays follow the simulation and fold shading darkens inner folds', () => {
+  const s = hung();
+  for (let rv = 0; rv < s.toParticle.length; rv += 17) {
+    const p = s.toParticle[rv];
+    for (let k = 0; k < 3; k++) assert.equal(s.positions[rv * 3 + k], s.cloth.x[p * 3 + k]);
+  }
+  const min = Math.min(...s.ao), max = Math.max(...s.ao);
+  assert.ok(min < 0.9 && max <= 1 && min >= 0.4, `ao ${min}..${max}`);
+});
