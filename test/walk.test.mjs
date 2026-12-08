@@ -1,26 +1,72 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildBody } from '../src/body.js';
-import { createSkeleton, walkPose, poseBones, createDeformer, restBones, legCapsules, carry, uncarry } from '../src/walk.js';
+import { createSkeleton, walkPose, poseBones, createDeformer, restBones, legCapsules, carry, uncarry, GAITS, strideTravel, createPace } from '../src/walk.js';
 
 const body = buildBody({}, { segments: 64, ringStep: 0.01 });
 const sk = createSkeleton(body);
 const def = createDeformer(sk, body.positions);
 const out = new Float32Array(body.positions.length);
-const posed = phase => { def.deform(poseBones(sk, walkPose(phase)), body.positions, out); return out; };
+const posed = (phase, gait = 'Walk', root = null) => { def.deform(poseBones(sk, walkPose(phase, gait), root), body.positions, out); return out; };
 
 test('standing still, the skeleton leaves her exactly as she is', () => {
   def.deform(restBones(), body.positions, out);
   for (let i = 0; i < out.length; i++) assert.ok(Math.abs(out[i] - body.positions[i]) < 1e-6);
 });
 
-test('walking, she always has a foot on the floor and never sinks into it', () => {
-  for (let k = 0; k < 20; k++) {
-    const p = posed(k / 20);
-    let low = Infinity;
-    for (let i = 1; i < p.length; i += 3) low = Math.min(low, p[i]);
-    assert.ok(low > -0.004 && low < 0.006, `phase ${k / 20}: lowest point ${low.toFixed(4)} m`);
+test('in every way of walking, she always has a foot on the floor and never sinks into it', () => {
+  for (const gait of Object.keys(GAITS)) {
+    for (let k = 0; k < 20; k++) {
+      const p = posed(k / 20, gait);
+      let low = Infinity;
+      for (let i = 1; i < p.length; i += 3) low = Math.min(low, p[i]);
+      assert.ok(low > -0.004 && low < 0.006, `${gait} phase ${k / 20}: lowest point ${low.toFixed(4)} m`);
+    }
   }
+});
+
+test('on the catwalk each foot lands nearer the middle than in an ordinary walk', () => {
+  const width = gait => {               // the ankle bone of the foot on the ground, at mid-stance
+    const b = poseBones(sk, walkPose(0.35, gait));
+    const leg = b.left[2];
+    return Math.abs(leg[0] * sk.ankle[0] + leg[1] * sk.ankle[1] + leg[2] * sk.ankle[2] + leg[3]);
+  };
+  assert.ok(width('Walk') - width('Catwalk') > 0.04, `walk ${width('Walk').toFixed(3)}, catwalk ${width('Catwalk').toFixed(3)}`);
+});
+
+test('walking along, the foot on the ground stays put instead of sliding', () => {
+  for (const gait of Object.keys(GAITS)) {
+    const st = strideTravel(sk, gait), v = st.speed, rate = GAITS[gait].rate;
+    const far = t => Math.floor(t * rate) * st.length + st.at(t * rate);
+    assert.ok(v > 0.4 && v < 2, `${gait} ${v.toFixed(2)} m/s`);
+    let slip = 0, frames = 0;
+    const pt = (M, p, s) => [0, 1, 2].map(r => M[4 * r] * p[0] * s + M[4 * r + 1] * p[1] + M[4 * r + 2] * p[2] + M[4 * r + 3]);
+    for (let k = 0; k < 120; k++) {
+      const at = t => { const b = poseBones(sk, walkPose((t * rate) % 1, gait), { x: 0, z: far(t), yaw: 0 }); return [b.left[2], b.right[2]]; };
+      const A = at(k / 120), B = at((k + 1) / 120);     // she walks forward along +z
+      // the point touching the floor now (heel or toe of the lower foot), and where it is a frame later
+      let best = null;
+      for (const [i, s] of [[0, 1], [1, -1]]) for (const p of [sk.heel, sk.toe]) {
+        const q = pt(A[i], p, s);
+        if (!best || q[1] < best.q[1]) best = { q, i, s, p };
+      }
+      slip += Math.abs(pt(B[best.i], best.p, best.s)[2] - best.q[2]) * 120; frames++;
+    }
+    assert.ok(slip / frames < 0.1 * v, `${gait}: planted foot slides ${(slip / frames).toFixed(2)} m/s while walking ${v.toFixed(2)} m/s`);
+  }
+});
+
+test('pacing, she walks toward the camera, turns round at the end and walks back', () => {
+  const pace = createPace(0, 0.4);
+  let turned = false, maxS = -Infinity, minS = Infinity, faced = new Set();
+  for (let k = 0; k < 60 * 12; k++) {
+    const r = pace.advance(1 / 60, 0.8);
+    maxS = Math.max(maxS, r.z); minS = Math.min(minS, r.z);
+    if (r.turning) turned = true;
+    if (!r.turning) faced.add(Math.round(Math.cos(r.yaw)));
+  }
+  assert.ok(turned && maxS <= 0.4001 && minS >= -0.4001 && maxS > 0.39 && minS < -0.39);
+  assert.deepEqual([...faced].sort(), [-1, 1], 'faces the camera, then away');
 });
 
 test('the feet take turns going forward', () => {

@@ -28,7 +28,15 @@ The owner wants it to look real, "not Roblox", and wants to be able to edit it t
     skin, briefs, bodice and tights with weights that depend only on where a point sits at rest.
   - The tights simulate in the resting pose and are drawn carried into the walking pose.
   - The skirt and dress ride on her hips and get pushed by capsules round each thigh and shin.
-  - The gait curves are in `walkPose`.
+  - The gait curves are in `walkPose`; the ways of walking (Walk, Stroll, Catwalk) are
+    parameter sets in `GAITS`. Catwalk angles the legs in so the feet land on one line.
+  - Chips under her while walking pick the gait (blends over half a second) and "Toward camera":
+    she walks toward wherever the camera is, turns round at the end and walks back
+    (`createPace`). Her body moves exactly as far as the planted foot slides back
+    (`strideTravel`), so her feet don't skate. She keeps her spot when she stops.
+  - Where she stands (`state.root`: x, z, yaw) goes into every bone; the camera, lights, floor
+    shadow and under-skirt shade follow her. The skirt collides with her body in her own frame.
+  - EDIT ME: `walk: { gait, pace }` sets the first gait and how far she goes from the middle.
 - **The tights rip** (a Rips chip in the Legwear tab, on by default):
   - Pull far enough past the knit's normal limit and the most stretched stitches break, a few
     per frame, so the hole opens progressively.
@@ -62,7 +70,7 @@ The owner wants it to look real, "not Roblox", and wants to be able to edit it t
 
 ```bash
 npm install
-npm test          # 128 unit tests (node:test), about 25 s
+npm test          # 135 unit tests (node:test), about 25 s
 npm run build     # bundles src/ into dist/index.html (one self-contained page)
 npm run smoke     # 22 browser checks; needs Chrome at /usr/bin/google-chrome
 ```

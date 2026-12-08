@@ -37,6 +37,7 @@ export const DEFAULTS = {
   briefsColor: '#26262b',
   shape: { hips: 1, thighs: 1, calves: 1, legLength: 1 },
   wind: { strength: 1 },
+  walk: { gait: 'Walk', pace: 0.42 },
   quality: 'auto',
   start: {
     legwear: { style: 'Tights', denier: 20, color: '#16161a', rips: true },
@@ -78,6 +79,7 @@ export function readConfig(raw) {
   const skirt = isObj(r.skirt) ? r.skirt : {};
   const shape = isObj(r.shape) ? r.shape : {};
   const wind = isObj(r.wind) ? r.wind : {};
+  const walk = isObj(r.walk) ? r.walk : {};
   const dress = isObj(r.dress) ? r.dress : {};
 
   let thicknesses = Array.isArray(tights.thicknesses)
@@ -111,6 +113,10 @@ export function readConfig(raw) {
       legLength: clampNum(shape.legLength, 0.85, 1.15, D.shape.legLength),
     },
     wind: { strength: clampNum(wind.strength, 0, 2, D.wind.strength) },
+    walk: {
+      gait: ['Walk', 'Stroll', 'Catwalk'].includes(walk.gait) ? walk.gait : D.walk.gait,
+      pace: clampNum(walk.pace, 0.15, 0.5, D.walk.pace),
+    },
     quality: ['auto', 'low', 'high'].includes(r.quality) ? r.quality : D.quality,
   };
   const s = isObj(r.start) ? r.start : {};

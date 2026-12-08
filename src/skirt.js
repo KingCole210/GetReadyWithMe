@@ -279,17 +279,23 @@ function pushOffLegs(s, capsules) {
 }
 
 // Keep every free particle outside the body's radial profile at its height (fast: no polygons).
+// Walking, the profile is in her own frame (`s.frame`, the pelvis bone), wherever she has gone.
 function collideAll(s, profileBelow = -Infinity) {
-  const { x, w, n } = s.cloth, C = s.collider, R = C.R;
+  const { x, w, n } = s.cloth, C = s.collider, R = C.R, F = s.frame;
   for (let i = 0; i < n; i++) {
     if (w[i] === 0) continue;
     const p = i * 3;
     if (x[p + 1] < FLOOR) x[p + 1] = FLOOR;
-    if (x[p + 1] < profileBelow) continue;
-    const f = (C.top - x[p + 1]) / C.step;
+    let px = x[p], py = x[p + 1], pz = x[p + 2];
+    if (F) {                                      // world -> her frame (the bone is a rotation and a shift)
+      const ax = px - F[3], ay = py - F[7], az = pz - F[11];
+      px = F[0] * ax + F[4] * ay + F[8] * az; py = F[1] * ax + F[5] * ay + F[9] * az; pz = F[2] * ax + F[6] * ay + F[10] * az;
+    }
+    if (py < profileBelow) continue;
+    const f = (C.top - py) / C.step;
     if (f < 0 || f > C.rows - 1) continue;
     const q = Math.min(Math.floor(f), C.rows - 2), t = f - q;
-    const dx = x[p], dz = x[p + 2] - C.cz, r2 = dx * dx + dz * dz, clear = C.clear[q];
+    const dx = px, dz = pz - C.cz, r2 = dx * dx + dz * dz, clear = C.clear[q];
     if (r2 >= clear * clear) continue;              // well outside the body at this height
     const r = Math.sqrt(r2);
     const bf = (((Math.atan2(dz, dx) / (2 * Math.PI)) * BINS) % BINS + BINS) % BINS;
@@ -297,11 +303,19 @@ function collideAll(s, profileBelow = -Infinity) {
     const ra = R[q * BINS + b] + (R[q * BINS + b1] - R[q * BINS + b]) * u;
     const rb = R[(q + 1) * BINS + b] + (R[(q + 1) * BINS + b1] - R[(q + 1) * BINS + b]) * u;
     const limit = ra + (rb - ra) * t + MARGIN;
-    if (r < limit) {
-      if (r < 1e-9) { x[p] = limit; continue; }
-      x[p] = (dx / r) * limit; x[p + 2] = C.cz + (dz / r) * limit;
-    }
+    if (r >= limit) continue;
+    const lx = r < 1e-9 ? limit : (dx / r) * limit, lz = r < 1e-9 ? C.cz : C.cz + (dz / r) * limit;
+    if (!F) { x[p] = lx; x[p + 2] = lz; continue; }
+    x[p] = F[0] * lx + F[1] * py + F[2] * lz + F[3];    // back to the world
+    x[p + 1] = F[4] * lx + F[5] * py + F[6] * lz + F[7];
+    x[p + 2] = F[8] * lx + F[9] * py + F[10] * lz + F[11];
   }
+}
+
+// The middle of her, round which the skirt is measured: where her waist is now.
+function middle(s) {
+  const F = s.frame, cz = s.collider.cz;
+  return F ? [F[1] * s.waistY + F[2] * cz + F[3], F[9] * s.waistY + F[10] * cz + F[11]] : [0, cz];
 }
 
 // Air from below, like a subway grate under her feet. Each puff fills the skirt: fabric is
@@ -317,13 +331,13 @@ export function puff(time) {
   return 0.15 + 0.85 * g + 0.08 * Math.sin(time * 9.0) * g;
 }
 function applyWind(s, dt, strength, time) {
-  const { x, v, w, n } = s.cloth, M = s.columns, cz = s.collider.cz;
+  const { x, v, w, n } = s.cloth, M = s.columns, [cx, cz] = middle(s);
   const p = strength * puff(time), lift = 15.5 * p, push = 11 * p;
   const top = s.waistY, free = s.rows - 1 - s.lastPinned;
   for (let i = 0; i < n; i++) {
     if (w[i] === 0) continue;
     const r = Math.floor(i / M), t = (r - s.lastPinned) / free, weight = t * Math.sqrt(t);
-    const k = i * 3, dx = x[k], dz = x[k + 2] - cz, rad = Math.hypot(dx, dz) || 1;
+    const k = i * 3, dx = x[k] - cx, dz = x[k + 2] - cz, rad = Math.hypot(dx, dz) || 1;
     const th = Math.atan2(dz, dx);
     const flutter = 1 + 0.3 * Math.sin(th * 2 + time * 1.7) + 0.2 * Math.sin(th * 5 - time * 2.3);
     const fade = 1 - smoothstep(top - 0.22, top + 0.02, x[k + 1]);
@@ -337,7 +351,7 @@ function applyWind(s, dt, strength, time) {
 }
 
 function refresh(s) {
-  const { x, n } = s.cloth, M = s.columns, F = s.faces, pn = s.pnormals, pao = s.pao;
+  const { x, n } = s.cloth, M = s.columns, F = s.faces, pn = s.pnormals, pao = s.pao, [mx, mz] = middle(s);
   pn.fill(0);
   for (let f = 0; f < F.length; f += 3) {
     const a = F[f], b = F[f + 1], c = F[f + 2];
@@ -353,7 +367,7 @@ function refresh(s) {
     const r = Math.floor(i / M), j = i % M;
     const a = r * M + ((j + M - 1) % M), b = r * M + ((j + 1) % M);
     const ox = x[i * 3] - (x[a * 3] + x[b * 3]) / 2, oz = x[i * 3 + 2] - (x[a * 3 + 2] + x[b * 3 + 2]) / 2;
-    const cz = s.outline[r].cz, rx = x[i * 3], rz = x[i * 3 + 2] - cz, rl = Math.hypot(rx, rz) || 1;
+    const rx = x[i * 3] - mx, rz = x[i * 3 + 2] - mz - (s.outline[r].cz - s.collider.cz), rl = Math.hypot(rx, rz) || 1;
     pao[i] = clamp(1 + ((ox * rx + oz * rz) / rl) * 45, 0.45, 1);
   }
   const tp = s.toParticle;
@@ -366,6 +380,7 @@ function refresh(s) {
 }
 
 export function stepSkirt(s, dt, { body, windOn = false, windStrength = 1, time = 0, pose = null } = {}) {
+  s.frame = pose ? pose.pelvis : null;
   if (pose) followHips(s, pose.pelvis);
   if (windOn && windStrength > 0) applyWind(s, Math.min(dt, 1 / 30), windStrength, time);
   const p = s.pinch;
@@ -432,19 +447,21 @@ function crestPerimeter(s, r) {
 }
 
 // Hem height at evenly spaced angles round her (bin 0 points along +x), for shading the legs
-// underneath: each bin averages the hem particles within half a bin of its angle.
+// underneath: each bin averages the hem particles within half a bin of its angle. Angles are
+// measured round where she is now (`skirtMiddle`).
 export function hemProfile(s, out) {
-  const bins = out.length, x = s.cloth.x, cz = s.collider.cz, last = (s.rows - 1) * s.columns;
+  const bins = out.length, x = s.cloth.x, [cx, cz] = middle(s), last = (s.rows - 1) * s.columns;
   const sum = new Float64Array(bins), count = new Uint16Array(bins);
   let mean = 0;
   for (let j = 0; j < s.columns; j++) {
     const p = (last + j) * 3, y = x[p + 1];
-    const k = ((Math.round((Math.atan2(x[p + 2] - cz, x[p]) / (2 * Math.PI)) * bins) % bins) + bins) % bins;
+    const k = ((Math.round((Math.atan2(x[p + 2] - cz, x[p] - cx) / (2 * Math.PI)) * bins) % bins) + bins) % bins;
     sum[k] += y; count[k]++; mean += y / s.columns;
   }
   for (let k = 0; k < bins; k++) out[k] = count[k] ? sum[k] / count[k] : mean;
   return out;
 }
 
+export const skirtMiddle = middle;
 export const hemPerimeter = s => crestPerimeter(s, s.rows - 1);
 export const waistPerimeter = s => crestPerimeter(s, 0);

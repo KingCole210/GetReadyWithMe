@@ -149,6 +149,26 @@ async function interactionChecks(browser) {
   await waitSim(page, 1.5);
   check(walking === 1 && Number.isFinite(hemWalking) && await page.evaluate(() => window.__fittingRoom.walking()) === 0, 'she walks on the spot and stops again');
 
+  // Catwalk toward the camera: she leaves the middle, turns at the end, and the view keeps her in it.
+  await page.click('#walk');
+  await page.click('[data-gait="Catwalk"]');
+  await page.click('#pace');
+  let far = 0, turned = false;
+  for (let k = 0; k < 8; k++) {
+    await waitSim(page, 0.5);
+    const w = await page.evaluate(() => window.__fittingRoom.where());
+    far = Math.max(far, Math.hypot(w.x, w.z));
+    if (Math.cos(w.yaw) < -0.5) turned = true;
+  }
+  const where = await page.evaluate(() => window.__fittingRoom.where());
+  await page.screenshot({ path: path.join(root, 'out', 'catwalk.png') });
+  check(where.gait === 'Catwalk' && where.pacing && far > 0.3 && turned && await page.evaluate(() => window.__fittingRoom.cutHidden()),
+    'catwalk toward the camera, turn round and back', JSON.stringify({ far, turned, where }));
+  await page.click('#pace');
+  await page.click('[data-gait="Walk"]');
+  await page.click('#walk');
+  await waitSim(page, 1.2);
+
   // Turning the phone sideways keeps working.
   await page.setViewportSize({ width: 844, height: 390 });
   await page.waitForTimeout(800);

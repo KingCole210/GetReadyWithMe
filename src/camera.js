@@ -14,10 +14,10 @@ function homeDistance(aspect) {
   return Math.max(1.14, 0.6 / Math.max(aspect, 0.2)) / t + 0.3;
 }
 
-export function cutHidden(camera, cutY, cutRadius) {
+export function cutHidden(camera, cutY, cutRadius, cx = 0, cz = 0) {
   for (let k = 0; k < 16; k++) {
     const a = (k / 16) * 2 * Math.PI;
-    tmp.set(Math.cos(a) * cutRadius, cutY, Math.sin(a) * cutRadius).project(camera);
+    tmp.set(cx + Math.cos(a) * cutRadius, cutY, cz + Math.sin(a) * cutRadius).project(camera);
     if (tmp.z > -1 && tmp.z < 1 && tmp.y < 1.02) return false;
   }
   return true;
@@ -30,6 +30,9 @@ export function createRig({ cutY = 1.10, cutRadius = 0.2 } = {}) {
     distance: homeDistance(1), maxDistance: homeDistance(1) * 1.3,
     target: new Vector3(...HOME_TARGET),
     zoomed: false, anim: null,
+    track: { x: 0, z: 0 },                // where she is standing; the view moves with her
+
+    follow(x, z) { this.track.x = x; this.track.z = z; },
 
     orbit(dx, dy) {
       this.anim = null;
@@ -80,15 +83,16 @@ export function createRig({ cutY = 1.10, cutRadius = 0.2 } = {}) {
       this.distance = clamp(this.distance, MIN_DIST, this.maxDistance);
       const place = (drop, dist) => {
         const ce = Math.cos(this.elevation);
+        const tx = this.target.x + this.track.x, tz = this.target.z + this.track.z;
         camera.position.set(
-          this.target.x + Math.sin(this.azimuth) * ce * dist,
+          tx + Math.sin(this.azimuth) * ce * dist,
           this.target.y - drop + Math.sin(this.elevation) * dist,
-          this.target.z + Math.cos(this.azimuth) * ce * dist,
+          tz + Math.cos(this.azimuth) * ce * dist,
         );
-        camera.lookAt(this.target.x, this.target.y - drop, this.target.z);
+        camera.lookAt(tx, this.target.y - drop, tz);
         camera.updateProjectionMatrix();
         camera.updateMatrixWorld(true);
-        return cutHidden(camera, this.cutY, this.cutRadius);
+        return cutHidden(camera, this.cutY, this.cutRadius, this.track.x, this.track.z);
       };
       for (let tries = 0; tries < 30; tries++) {
         if (place(0, this.distance)) return;

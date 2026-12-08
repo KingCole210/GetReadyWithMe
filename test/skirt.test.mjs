@@ -236,3 +236,35 @@ test('walking, her thighs push the skirt along and never poke through it', () =>
   assert.ok(worst < 0.004, `a leg pokes ${(worst * 1000).toFixed(1)} mm through`);
   assert.ok(s.cloth.x.every(Number.isFinite));
 });
+
+test('walking across the room and turning round, the skirt goes with her and stays on her hips', () => {
+  const s = hung({ length: 0.3 });
+  let t = 0;
+  // she walks 0.4 m toward +x while turning to face +x, then stands there
+  const at = f => {
+    const u = Math.min(1, f / 120), root = { x: 0.4 * u, z: 0, yaw: (Math.PI / 2) * u };
+    const bones = poseBones(sk, walkPose((f * DT * 0.9) % 1), root);
+    return { pelvis: bones.pelvis, capsules: legCapsules(bones, sk), profileBelow: body.crotchY + 0.02 };
+  };
+  for (let f = 0; f < 240; f++) stepSkirt(s, DT, { body, time: t += DT, pose: at(f) });
+  // back in her own frame, the fabric sits around her hips, not left behind or inside her
+  const P = at(239).pelvis, x = s.cloth.x, local = new Float32Array(x.length);
+  for (let i = 0; i < s.cloth.n; i++) {
+    const ax = x[i * 3] - P[3], ay = x[i * 3 + 1] - P[7], az = x[i * 3 + 2] - P[11];
+    local[i * 3] = P[0] * ax + P[4] * ay + P[8] * az;
+    local[i * 3 + 1] = P[1] * ax + P[5] * ay + P[9] * az;
+    local[i * 3 + 2] = P[2] * ax + P[6] * ay + P[10] * az;
+  }
+  let worst = 0, far = 0;
+  for (let i = 0; i < s.cloth.n; i++) {
+    const y = local[i * 3 + 1];
+    if (y < body.crotchY + 0.03) continue;                   // only the part over her hips
+    const before = [local[i * 3], local[i * 3 + 2]];
+    if (pushOutside(body, local, i, 0)) worst = Math.max(worst, Math.hypot(local[i * 3] - before[0], local[i * 3 + 2] - before[1]));
+    far = Math.max(far, Math.hypot(local[i * 3], local[i * 3 + 2]));
+  }
+  assert.ok(worst < 0.004, `inside her hips by ${(worst * 1000).toFixed(1)} mm`);
+  assert.ok(far < 0.3, `fabric ${far.toFixed(2)} m from her middle`);
+  const hem = hemProfile(s, new Float32Array(16));
+  assert.ok(hem.every(y => y > body.crotchY - 0.1 && y < s.waistY), 'hem measured round where she is now');
+});

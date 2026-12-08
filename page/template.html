@@ -59,6 +59,9 @@ window.GAME = {
   shape: { hips: 1, thighs: 1, calves: 1, legLength: 1 },
 
   wind: { strength: 1 },      // 0 = still air, 2 = blustery
+  // Walking: the way she walks first ('Walk', 'Stroll' or 'Catwalk'), and how far from the
+  // middle she goes when walking toward the camera (0.15–0.5 metres)
+  walk: { gait: 'Walk', pace: 0.42 },
   quality: 'auto',            // 'auto', 'low' or 'high'
 
   // What she wears when you first open the game
@@ -101,6 +104,11 @@ button:focus-visible, canvas:focus-visible { outline: 2px solid var(--accent); o
 .chip { min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line); background: var(--glass); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); font-weight: 600; font-size: 14px; }
 .chip[aria-pressed="true"] { background: var(--ink); color: #1d2b2e; border-color: var(--ink); }
 .views { position: absolute; right: 16px; bottom: 14px; display: flex; gap: 8px; }
+.moves { position: absolute; left: 12px; bottom: 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.moves[hidden] { display: none; }
+.moves .chip { min-height: 38px; padding: 0 13px; font-size: 13px; }
+.moves .gap { height: 4px; }
+.walking .hint { opacity: 0; }
 .hint { position: absolute; left: 16px; bottom: 72px; margin: 0; font-size: 13px; color: var(--muted); text-shadow: 0 1px 6px #0008; pointer-events: none; transition: opacity .6s; }
 .hint.gone { opacity: 0; }
 .loading { position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; color: var(--muted); }
@@ -128,10 +136,17 @@ button:focus-visible, canvas:focus-visible { outline: 2px solid var(--accent); o
     <div class="bar">
       <h1 id="title">Fitting Room</h1>
       <div class="acts">
-        <button class="chip" id="walk" type="button" aria-pressed="false" title="Walk on the spot">Walk</button>
+        <button class="chip" id="walk" type="button" aria-pressed="false" title="Walk: on the spot, or toward the camera and back">Walk</button>
         <button class="chip" id="wind" type="button" aria-pressed="false" title="Air from below, like a subway grate">Wind</button>
         <button class="chip" id="random" type="button">Random</button>
       </div>
+    </div>
+    <div class="moves" id="moves" hidden role="group" aria-label="How she walks">
+      <button class="chip" type="button" data-gait="Walk" aria-pressed="true">Walk</button>
+      <button class="chip" type="button" data-gait="Stroll" aria-pressed="false">Stroll</button>
+      <button class="chip" type="button" data-gait="Catwalk" aria-pressed="false">Catwalk</button>
+      <span class="gap"></span>
+      <button class="chip" type="button" id="pace" aria-pressed="false" title="Walk toward the camera, turn round, walk back">Toward camera</button>
     </div>
     <p class="hint" id="hint">Pinch the fabric · drag to look around</p>
     <div class="views">

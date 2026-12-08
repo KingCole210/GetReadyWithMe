@@ -46,10 +46,16 @@ export function createStage(canvas, quality) {
   // The lights turn with the camera, like a photographer walking round her with the softbox,
   // so whichever side you look from is lit and shaded, never flat and backlit.
   const keyBase = key.position.clone(), rimBase = rim.position.clone();
-  function follow(camera) {
-    const a = Math.atan2(camera.position.x, camera.position.z), c = Math.cos(a), s = Math.sin(a);
-    key.position.set(keyBase.x * c + keyBase.z * s, keyBase.y, -keyBase.x * s + keyBase.z * c);
-    rim.position.set(rimBase.x * c + rimBase.z * s, rimBase.y, -rimBase.x * s + rimBase.z * c);
+  // The lights keep their place relative to the camera, and centre on wherever she is standing
+  // (`at`: { x, z, yaw }); her floor shadows go with her.
+  function follow(camera, at = { x: 0, z: 0, yaw: 0 }) {
+    const a = Math.atan2(camera.position.x - at.x, camera.position.z - at.z), c = Math.cos(a), s = Math.sin(a);
+    key.position.set(at.x + keyBase.x * c + keyBase.z * s, keyBase.y, at.z - keyBase.x * s + keyBase.z * c);
+    rim.position.set(at.x + rimBase.x * c + rimBase.z * s, rimBase.y, at.z - rimBase.x * s + rimBase.z * c);
+    key.target.position.set(at.x, 0.6, at.z);
+    floor.position.set(at.x, 0, at.z);
+    contact.position.set(at.x + Math.sin(at.yaw) * 0.04, 0.0015, at.z + Math.cos(at.yaw) * 0.04);
+    contact.rotation.z = at.yaw;
   }
   scene.add(new THREE.HemisphereLight(0xe8f0f0, 0x4a3d36, 0.35));
 

@@ -61,3 +61,14 @@ test('zoom stays between close-up and the whole figure', () => {
   rig.zoom(1000);
   assert.ok(rig.distance <= rig.maxDistance + 1e-9);
 });
+
+test('when she walks somewhere, the camera keeps her in view and her cut hidden', () => {
+  for (const aspect of [0.46, 1.6]) {
+    const rig = createRig(), cam = new PerspectiveCamera();
+    rig.follow(0.4, -0.3);
+    rig.apply(cam, aspect);
+    const foot = new (cam.position.constructor)(0.4 + 0.1, 0.01, -0.3 + 0.1).project(cam);
+    assert.ok(foot.y > -1 && foot.y < 1 && Math.abs(foot.x) < 1, `aspect ${aspect}: foot at ${foot.x.toFixed(2)}, ${foot.y.toFixed(2)}`);
+    assert.ok(cutHidden(cam, rig.cutY, rig.cutRadius, 0.4, -0.3), `aspect ${aspect}`);
+  }
+});

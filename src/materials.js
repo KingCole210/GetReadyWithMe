@@ -143,19 +143,21 @@ const lighten = (hex, k) => new THREE.Color(hex).lerp(new THREE.Color('#ffffff')
 // the skin, briefs and tights, updated every frame from the hem's height all the way round.
 export const underSkirt = {
   uHem: { value: new Float32Array(16) },
+  uSkirtCx: { value: 0 },                  // the middle of her waist, wherever she's standing
   uSkirtCz: { value: 0 },
   uSkirtTop: { value: 0 },
   uSkirtOn: { value: 0 },
 };
 const UNDER_SKIRT = `
 uniform float uHem[16];
+uniform float uSkirtCx;
 uniform float uSkirtCz;
 uniform float uSkirtTop;
 uniform float uSkirtOn;
 varying vec3 vWorld;
 float underSkirt(vec3 p) {
   if (uSkirtOn < 0.5) return 1.0;
-  float a = mod(atan(p.z - uSkirtCz, p.x) / 6.2831853 * 16.0 + 16.0, 16.0);
+  float a = mod(atan(p.z - uSkirtCz, p.x - uSkirtCx) / 6.2831853 * 16.0 + 16.0, 16.0);
   int i0 = int(floor(a)) % 16, i1 = (i0 + 1) % 16;
   float hem = mix(uHem[i0], uHem[i1], fract(a));
   float inside = smoothstep(hem - 0.09, hem + 0.05, p.y) * (1.0 - smoothstep(uSkirtTop - 0.01, uSkirtTop + 0.01, p.y));

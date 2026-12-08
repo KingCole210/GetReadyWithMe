@@ -5,8 +5,8 @@ import { loadOutfit, saveOutfit, randomOutfit } from './outfit.js';
 import { buildBody } from './body.js';
 import { buildTights, stepTights, pinchTights, moveTightsPinch, releaseTights, setTightsRips, mendTights, liveIndices, tornShade, ladderShade } from './tights.js';
 import { buildBriefs } from './briefs.js';
-import { createSkeleton, walkPose, poseBones, createDeformer, legCapsules, uncarry, restBones, STEPS_PER_SECOND } from './walk.js';
-import { buildSkirt, stepSkirt, grabSkirt, moveSkirtGrab, releaseSkirt, hemProfile } from './skirt.js';
+import { createSkeleton, walkPose, poseBones, createDeformer, legCapsules, uncarry, restBones, GAITS, strideTravel, createPace } from './walk.js';
+import { buildSkirt, stepSkirt, grabSkirt, moveSkirtGrab, releaseSkirt, hemProfile, skirtMiddle } from './skirt.js';
 import { createRig, cutHidden } from './camera.js';
 import { createGestures } from './gestures.js';
 import { fixedSteps } from './loop.js';
@@ -127,10 +127,27 @@ function start() {
     kneeOpen[rv] = Math.max(0, nz) * Math.exp(-Math.pow((y - skeleton.kneeY) / 0.05, 2)) * (tights.rest[p * 3] >= 0 ? 1 : -1);
   }
   let bones = restBones();
+  // Ways of walking (Walk, Stroll, Catwalk): changing mid-stride blends from one to the next.
+  const strides = Object.fromEntries(Object.keys(GAITS).map(g => [g, strideTravel(skeleton, g)]));
+  const mixPose = (a, b, t) => {
+    const leg = (p, q) => ({ hip: p.hip + (q.hip - p.hip) * t, knee: p.knee + (q.knee - p.knee) * t, ankle: p.ankle + (q.ankle - p.ankle) * t, cross: p.cross + (q.cross - p.cross) * t });
+    return { left: leg(a.left, b.left), right: leg(a.right, b.right), pelvis: { roll: a.pelvis.roll + (b.pelvis.roll - a.pelvis.roll) * t, yaw: a.pelvis.yaw + (b.pelvis.yaw - a.pelvis.yaw) * t, bob: 0 } };
+  };
+  const STILL = mixPose(walkPose(0), walkPose(0), 0);
+  for (const side of [STILL.left, STILL.right]) side.hip = side.knee = side.ankle = side.cross = 0;
+  STILL.pelvis.roll = STILL.pelvis.yaw = 0;
   function poseAt(phase, amp) {
-    const q = walkPose(phase), k = leg => ({ hip: leg.hip * amp, knee: leg.knee * amp, ankle: leg.ankle * amp });
-    return { left: k(q.left), right: k(q.right), pelvis: { roll: q.pelvis.roll * amp, yaw: q.pelvis.yaw * amp, bob: 0 } };
+    const g = state.gaitMix < 1 ? mixPose(walkPose(phase, state.gaitFrom), walkPose(phase, state.gait), state.gaitMix) : walkPose(phase, state.gait);
+    return mixPose(STILL, g, amp);
   }
+  // how far she moves (metres) as the stride goes from one phase to the next, in the current gait
+  function travel(from, to) {
+    const at = (name, p) => strides[name].at(p) + (to < from && p === to ? strides[name].length : 0);
+    const d = name => at(name, to) - at(name, from);
+    return state.gaitMix < 1 ? d(state.gaitFrom) + (d(state.gait) - d(state.gaitFrom)) * state.gaitMix : d(state.gait);
+  }
+  const awayFromHome = () => state.root.x !== 0 || state.root.z !== 0 || state.root.yaw !== 0;
+  const posed = () => state.walkAmp > 0 || awayFromHome();
   function showPose(pose) {
     for (const m of posables) {
       m.def.deform(bones, m.restP, m.g.attributes.position.array, m.restN, m.g.attributes.normal.array);
@@ -140,7 +157,7 @@ function start() {
   }
   function showTights(pose) {
     const g = tightsMesh.geometry;
-    if (state.walkAmp > 0) {
+    if (posed()) {
       tightsDef.deform(bones, tights.positions, tightsShow.positions, tights.normals, tightsShow.normals);
       const kl = pose ? pose.left.knee : 0, kr = pose ? pose.right.knee : 0;
       for (let rv = 0; rv < kneeOpen.length; rv++) {
@@ -176,7 +193,14 @@ function start() {
   const wearing = () => garment(outfit.bottom.style, outfit.bottom.length) || { cloth: null, mesh: null };
 
   const rig = createRig({ cutY: body.cutY });
-  const state = { wind: false, time: 0, frameMs: 0, ready: false, grab: null, walking: false, walkAmp: 0, walkPhase: 0, poseDirty: false, pinchRest: null };
+  const PACE_HALF = config.walk.pace;
+  const state = {
+    wind: false, time: 0, frameMs: 0, ready: false, grab: null, pinchRest: null,
+    walking: false, walkAmp: 0, walkPhase: 0, poseDirty: false,
+    gait: config.walk.gait, gaitFrom: config.walk.gait, gaitMix: 1,          // how she walks, blending after a change
+    pacing: false, pace: null,                           // toward the camera and back
+    root: { x: 0, z: 0, yaw: 0 },                        // where she stands and which way she faces
+  };
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // ---- the outfit ----
@@ -205,6 +229,23 @@ function start() {
   $('walk').addEventListener('click', () => {
     state.walking = !state.walking;
     $('walk').setAttribute('aria-pressed', String(state.walking));
+    $('moves').hidden = !state.walking;
+    canvas.parentElement.classList.toggle('walking', state.walking);
+    if (state.walking && state.pacing) state.pace = createPace(rig.azimuth, PACE_HALF, 1.3, state.root);
+  });
+  for (const b of $('moves').querySelectorAll('[data-gait]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.gait === state.gait));
+    b.addEventListener('click', () => {
+      if (b.dataset.gait === state.gait) return;
+      state.gaitFrom = state.gait; state.gait = b.dataset.gait; state.gaitMix = 0;
+      for (const o of $('moves').querySelectorAll('[data-gait]')) o.setAttribute('aria-pressed', String(o === b));
+    });
+  }
+  $('pace').addEventListener('click', () => {
+    state.pacing = !state.pacing;
+    $('pace').setAttribute('aria-pressed', String(state.pacing));
+    // she sets off toward wherever the camera is now; turning it off, she walks on the spot
+    state.pace = state.pacing ? createPace(rig.azimuth, PACE_HALF, 1.3, state.root) : null;
   });
   $('random').addEventListener('click', () => {
     const look = randomOutfit(config);
@@ -241,7 +282,7 @@ function start() {
     const hits = rayAt(x, y).intersectObjects(targets, false);
     if (!hits.length || hits[0].object === bodyMesh || hits[0].object === bodice) return null;
     const h = hits[0];
-    if (h.object === tightsMesh && state.walkAmp > 0) {   // where that spot of the tights is at rest
+    if (h.object === tightsMesh && posed()) {   // where that spot of the tights is at rest
       const pr = tights.toParticle[h.face.a];
       return { garment: 'tights', point: h.point.clone(), rest: [...tights.x.subarray(pr * 3, pr * 3 + 3)] };
     }
@@ -318,16 +359,25 @@ function start() {
       // ease into and out of the walk
       const was = state.walkAmp;
       state.walkAmp = Math.max(0, Math.min(1, state.walkAmp + (state.walking ? 1 : -1) * (1 / 60) / 0.6));
-      if (state.walkAmp > 0) state.walkPhase = (state.walkPhase + STEPS_PER_SECOND / 60) % 1;
+      if (state.gaitMix < 1) state.gaitMix = Math.min(1, state.gaitMix + (1 / 60) / 0.5);
+      if (state.walkAmp > 0) {
+        const rate = GAITS[state.gaitFrom].rate + (GAITS[state.gait].rate - GAITS[state.gaitFrom].rate) * state.gaitMix;
+        const from = state.walkPhase;
+        state.walkPhase = (from + rate / 60) % 1;
+        // pacing: her body moves exactly as far as the planted foot slides back under her
+        if (state.pace) state.root = state.pace.advance(1 / 60, travel(from, state.walkPhase) * state.walkAmp * 60);
+      }
       pose = state.walkAmp > 0 ? poseAt(state.walkPhase, state.walkAmp) : null;
-      bones = pose ? poseBones(skeleton, pose) : restBones();
-      const legs = (pose || was > 0) ? { pelvis: bones.pelvis, capsules: legCapsules(bones, skeleton), profileBelow: pose ? body.crotchY + 0.02 : -Infinity } : null;
+      const placed = awayFromHome();
+      bones = pose ? poseBones(skeleton, pose, placed ? state.root : null) : placed ? poseBones(skeleton, STILL, state.root) : restBones();
+      const legs = (pose || placed || was > 0) ? { pelvis: bones.pelvis, capsules: legCapsules(bones, skeleton), profileBelow: pose ? body.crotchY + 0.02 : -Infinity } : null;
       const worn = wearing();
       if (worn.mesh && worn.mesh.visible) {
         stepSkirt(worn.cloth, 1 / 60, { body, windOn: state.wind && !reduceMotion, windStrength: config.wind.strength, time: state.time - (state.windStart || 0), pose: legs });
       }
       if (tightsMesh.visible) stepTights(tights, 1 / 60, body);
-      if (pose || was > 0) state.poseDirty = true;
+      if (pose || was > 0 || state.wasPlaced !== placed) state.poseDirty = true;
+      state.wasPlaced = placed;
     }
     if (state.poseDirty) { showPose(pose); state.poseDirty = false; tights.renderDirty = false; }
     const shown = wearing();
@@ -339,7 +389,7 @@ function start() {
     underSkirt.uSkirtOn.value = shown.mesh && shown.mesh.visible ? 1 : 0;
     if (underSkirt.uSkirtOn.value) {
       hemProfile(shown.cloth, underSkirt.uHem.value);
-      underSkirt.uSkirtCz.value = shown.cloth.collider.cz;
+      [underSkirt.uSkirtCx.value, underSkirt.uSkirtCz.value] = skirtMiddle(shown.cloth);
       underSkirt.uSkirtTop.value = shown.cloth.waistY;
     }
     if (tights.renderDirty) {
@@ -356,8 +406,9 @@ function start() {
     }
     stage.resize();
     rig.update(dt);
+    rig.follow(state.root.x, state.root.z);
     rig.apply(stage.camera, stage.aspect);
-    stage.follow(stage.camera);
+    stage.follow(stage.camera, state.root);
     stage.render();
     state.frameMs = state.frameMs * 0.9 + (performance.now() - t0) * 0.1;
     if (!state.ready) { state.ready = true; $('loading').hidden = true; }
@@ -375,6 +426,7 @@ function start() {
     grabbing: () => !!state.grab,
     tightsActive: () => !!tights.sim,
     walking: () => state.walkAmp,
+    where: () => ({ ...state.root, gait: state.gait, pacing: state.pacing }),
     tornFaces: () => tights.torn.reduce((n, v) => n + v, 0),
     skirtVisible: () => outfit.bottom.style === 'Pleated skirt' && !!wearing().mesh?.visible,
     dressVisible: () => outfit.bottom.style === 'Pleated dress' && !!wearing().mesh?.visible,
@@ -386,7 +438,7 @@ function start() {
       for (let j = 0; j < c.columns; j++) y += c.cloth.x[(first + j) * 3 + 1];
       return y / c.columns;
     },
-    cutHidden: () => cutHidden(stage.camera, rig.cutY, rig.cutRadius),
+    cutHidden: () => cutHidden(stage.camera, rig.cutY, rig.cutRadius, state.root.x, state.root.z),
     screenOf(x, y, z) {
       const r = canvas.getBoundingClientRect();
       v.set(x, y, z).project(stage.camera);

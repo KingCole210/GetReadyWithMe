@@ -4,7 +4,6 @@
 // and the tights all move together, and the cloth keeps simulating in the resting frame.
 import { smoothstep, clamp } from './mathx.js';
 
-export const STEPS_PER_SECOND = 0.9;       // full strides (two steps) per second
 
 // Ring centre of the left leg nearest height y.
 function legCentre(body, y) {
@@ -28,9 +27,20 @@ export function createSkeleton(body) {
   };
 }
 
+// Ways of walking. rate: strides per second; hip/knee: swing sizes; push/strike: toe-off and
+// heel-strike strength; roll/yaw: hip sway; cross: how far each foot is placed toward the middle
+// (a catwalk puts one foot in front of the other).
+export const GAITS = {
+  Walk: { rate: 0.9, hip: 0.36, knee: 1.0, push: 0.32, strike: 0.2, roll: 0.035, yaw: 0.06, cross: 0.0 },
+  Stroll: { rate: 0.72, hip: 0.27, knee: 0.85, push: 0.22, strike: 0.14, roll: 0.03, yaw: 0.05, cross: 0.0 },
+  Catwalk: { rate: 0.95, hip: 0.34, knee: 0.9, push: 0.42, strike: 0.08, roll: 0.075, yaw: 0.11, cross: 0.07 },
+};
+
 // The pose at a point in the cycle (0..1): joint angles in radians, pitch about x (positive
-// swings the leg forward / bends the knee / lifts the toes), and a little pelvis motion.
-export function walkPose(phase) {
+// swings the leg forward / bends the knee / lifts the toes), cross (toward the middle), and a
+// little pelvis motion.
+export function walkPose(phase, gait = 'Walk') {
+  const g = GAITS[gait] || GAITS.Walk;
   const leg = p => {
     const a = 2 * Math.PI * p;
     const wrap = q => ((q % 1) + 1.5) % 1 - 0.5;
@@ -38,15 +48,16 @@ export function walkPose(phase) {
     const strike = Math.exp(-Math.pow(wrap(p - 0.3) / 0.08, 2));       // and softens as the heel takes weight
     const push = Math.exp(-Math.pow(wrap(p + 0.18) / 0.08, 2));        // toes push off
     return {
-      hip: 0.36 * Math.sin(a) + 0.04,
-      knee: 0.06 + 1.0 * swing + 0.2 * strike,
-      ankle: 0.18 * swing - 0.32 * push + 0.12 * strike,
+      hip: g.hip * Math.sin(a) + 0.04,
+      knee: 0.06 + g.knee * swing + g.strike * strike,
+      ankle: 0.18 * swing - g.push * push + 0.12 * strike,
+      cross: g.cross,
     };
   };
   const a = 2 * Math.PI * phase;
   return {
     left: leg(phase), right: leg(phase + 0.5),
-    pelvis: { roll: 0.035 * Math.sin(a), yaw: 0.06 * Math.sin(a), bob: 0 },
+    pelvis: { roll: g.roll * Math.sin(a), yaw: g.yaw * Math.sin(a), bob: 0 },
   };
 }
 
@@ -75,12 +86,14 @@ const apply = (M, x, y, z) => [M[0] * x + M[1] * y + M[2] * z + M[3], M[4] * x +
 
 // Bone matrices for a pose: per side [thigh, shin, foot], plus the pelvis. A leg swinging forward
 // is a rotation by -angle about x (z forward, y up).
-export function poseBones(sk, pose) {
+// `root` ({ x, z, yaw }) places her in the room: where she stands and which way she faces.
+export function poseBones(sk, pose, root = null) {
   const pelvisC = [0, sk.hipY, 0];
   let P = mul(rotAbout(1, pose.pelvis.yaw, pelvisC), rotAbout(2, pose.pelvis.roll, pelvisC));
   const side = (s, q) => {
     const m = p => [p[0] * s, p[1], p[2]];
-    const thigh = mul(P, rotAbout(0, -q.hip, m(sk.hip)));
+    // The legs undo the hip sway so the feet stay under her, then angle in for a catwalk.
+    const thigh = mul(P, mul(rotAbout(2, -pose.pelvis.roll - s * (q.cross || 0), m(sk.hip)), rotAbout(0, -q.hip, m(sk.hip))));
     const shin = mul(thigh, rotAbout(0, q.knee, m(sk.knee)));
     const foot = mul(shin, rotAbout(0, -q.ankle, m(sk.ankle)));
     return [thigh, shin, foot];
@@ -91,7 +104,8 @@ export function poseBones(sk, pose) {
   for (const [s, b] of [[1, bones.left], [-1, bones.right]]) {
     for (const p of [sk.toe, sk.heel]) low = Math.min(low, apply(b[2], p[0] * s, p[1], p[2])[1]);
   }
-  const lift = [1, 0, 0, 0, 0, 1, 0, -low, 0, 0, 1, 0];
+  let lift = [1, 0, 0, 0, 0, 1, 0, -low, 0, 0, 1, 0];
+  if (root) lift = mul(mul([1, 0, 0, root.x, 0, 1, 0, 0, 0, 0, 1, root.z], rotAbout(1, root.yaw, [0, 0, 0])), lift);
   bones.pelvis = mul(lift, P);
   for (const k of ['left', 'right']) bones[k] = bones[k].map(M => mul(lift, M));
   bones.drop = -low;
@@ -182,3 +196,57 @@ export function legCapsules(bones, sk) {
 
 export const restBones = () => ({ pelvis: IDENT, left: [IDENT, IDENT, IDENT], right: [IDENT, IDENT, IDENT], drop: 0 });
 export { apply as applyMatrix, clamp };
+
+// How far she has moved forward at each point of a stride, so the foot on the ground stays put:
+// her body travels exactly as far as the planted heel or toe slides back under her.
+// Returns { length (metres per stride), speed (metres per second), at(phase) (metres into the stride) }.
+export function strideTravel(sk, gait = 'Walk') {
+  const g = GAITS[gait] || GAITS.Walk, K = 240, table = new Float64Array(K + 1);
+  const contact = (b, pick) => {
+    let best = null;
+    for (const [leg, s] of [[b.left[2], 1], [b.right[2], -1]]) for (const p of [sk.heel, sk.toe]) {
+      const q = apply(leg, p[0] * s, p[1], p[2]);
+      if (pick ? pick === `${s}${p === sk.heel}` : (!best || q[1] < best.q[1])) best = { q, key: `${s}${p === sk.heel}` };
+    }
+    return best;
+  };
+  for (let k = 1; k <= K; k++) {
+    const a = poseBones(sk, walkPose((k - 1) / K, gait)), b = poseBones(sk, walkPose(k / K, gait));
+    const was = contact(a), now = contact(b, was.key);
+    table[k] = table[k - 1] + Math.max(0, was.q[2] - now.q[2]);
+  }
+  const length = table[K];
+  return {
+    length, speed: length * g.rate,
+    at(phase) {
+      const f = (((phase % 1) + 1) % 1) * K, i = Math.min(K - 1, Math.floor(f)), t = f - i;
+      return table[i] + (table[i + 1] - table[i]) * t;
+    },
+  };
+}
+
+// Pacing toward the camera and back: she walks along a line pointing at `angle` (the camera's
+// direction round her) through where she stands now (`from`), no further than `half` from the
+// middle of the room, turns round at each end and walks back.
+export function createPace(angle, half = 0.42, turnTime = 1.3, from = { x: 0, z: 0 }) {
+  const dx = Math.sin(angle), dz = Math.cos(angle), along = from.x * dx + from.z * dz;
+  const ox = from.x - dx * along, oz = from.z - dz * along;          // the line's nearest point to the middle
+  const st = { s: Math.max(-half, Math.min(half, along)), dir: 1, turn: 0, yaw: angle };
+  const facing = d => (d > 0 ? angle : angle + Math.PI);
+  return {
+    state: st,
+    advance(dt, speed) {
+      if (st.turn > 0) {                          // turning round, a few small steps
+        st.turn = Math.max(0, st.turn - dt / turnTime);
+        const done = 1 - st.turn;
+        st.yaw = facing(-st.dir) + Math.PI * (done * done * (3 - 2 * done));
+        st.s = Math.max(-half, Math.min(half, st.s + st.dir * speed * 0.15 * dt));
+      } else {
+        st.s += st.dir * speed * dt;
+        if (st.s * st.dir >= half) { st.s = half * st.dir; st.dir = -st.dir; st.turn = 1; }
+        st.yaw = facing(st.dir);
+      }
+      return { x: ox + dx * st.s, z: oz + dz * st.s, yaw: st.yaw, turning: st.turn > 0 };
+    },
+  };
+}

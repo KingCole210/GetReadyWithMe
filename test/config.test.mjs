@@ -68,3 +68,9 @@ test('the dress has its own pleats (16-36) and Short, Medium and Long lengths (0
   assert.equal(c.dress.pleats, 36);
   assert.deepEqual(c.dress.lengths, { Short: 0.4, Medium: 0.54, Long: 0.75 });
 });
+
+test('walk settings: pacing distance stays inside the floor, unknown gaits fall back to Walk', () => {
+  assert.deepEqual(readConfig({}).walk, { gait: 'Walk', pace: 0.42 });
+  assert.deepEqual(readConfig({ walk: { gait: 'Catwalk', pace: 0.3 } }).walk, { gait: 'Catwalk', pace: 0.3 });
+  assert.deepEqual(readConfig({ walk: { gait: 'Moonwalk', pace: 9 } }).walk, { gait: 'Walk', pace: 0.5 });
+});
