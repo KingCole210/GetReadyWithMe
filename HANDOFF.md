@@ -70,7 +70,7 @@ The owner wants it to look real, "not Roblox", and wants to be able to edit it t
 
 ```bash
 npm install
-npm test          # 135 unit tests (node:test), about 25 s
+npm test          # 134 unit tests (node:test), about 25 s
 npm run build     # bundles src/ into dist/index.html (one self-contained page)
 npm run smoke     # 22 browser checks; needs Chrome at /usr/bin/google-chrome
 ```
