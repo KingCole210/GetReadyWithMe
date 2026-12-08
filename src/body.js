@@ -40,26 +40,63 @@ const PELVIS = [
   [1.07, 0.132, 0.091, 0.077, 0.000, 0.003],
   [1.10, 0.131, 0.089, 0.076, 0.000, 0.003],
 ];
-// Foot sections along the path from the ankle (metres along it): outer, inner, top, bottom.
-const FOOT = [
-  [0.000, 0.033, 0.034, 0.036, 0.034],
-  [0.030, 0.032, 0.033, 0.041, 0.046],
-  [0.060, 0.032, 0.033, 0.044, 0.044],
-  [0.085, 0.033, 0.035, 0.042, 0.032],
-  [0.130, 0.035, 0.038, 0.035, 0.026],
-  [0.165, 0.037, 0.042, 0.029, 0.022],
-  [0.184, 0.033, 0.040, 0.026, 0.019],
+// The foot, in its own frame: metres from the ankle centre, x toward the outer side (left foot),
+// y up from the floor, z forward. Standing, it turns out from the leg by TOE_OUT.
+const TOE_OUT = 0.07;
+const MIDFOOT = {                       // z, outer edge x, inner edge x, top y
+  z: [-0.03, 0.0, 0.03, 0.06, 0.09, 0.115, 0.135],
+  outer: [0.026, 0.028, 0.031, 0.035, 0.040, 0.042, 0.042],
+  inner: [-0.025, -0.0255, -0.027, -0.028, -0.035, -0.041, -0.040],
+  top: [0.074, 0.072, 0.064, 0.054, 0.044, 0.036, 0.029],
+};
+const BALL_LINE = [0.135, 0.105];       // where the forefoot ends at its inner and outer edge
+const HEEL = { c: [0, 0.035, -0.022], r: [0.027, 0.035, 0.031] };
+const TOES = [                          // base, tip (axis end), radius: big toe to little toe
+  [[-0.024, 0.017, 0.118], [-0.025, 0.0125, 0.166], 0.0135],
+  [[-0.005, 0.0145, 0.116], [-0.0035, 0.0105, 0.160], 0.0095],
+  [[0.0105, 0.0135, 0.110], [0.012, 0.0095, 0.150], 0.009],
+  [[0.0245, 0.0125, 0.103], [0.0265, 0.009, 0.139], 0.0085],
+  [[0.0365, 0.0115, 0.095], [0.0385, 0.0085, 0.125], 0.0078],
 ];
-const FOOT_BEND = 0.05, TOE_TIP = [0, -0.057, 0.185], TOE_OUT = 0.1, TIP_ROUND = 0.02;
+const ANKLE_BONES = [                   // inner bone sits higher and further forward than the outer
+  { c: [-0.031, 0.098, 0.004], r: [0.0115, 0.015, 0.012] },
+  { c: [0.028, 0.080, -0.010], r: [0.011, 0.014, 0.011] },
+];
+const ARCH = { c: [-0.034, -0.002, 0.055], r: [0.020, 0.016, 0.045] };   // hollow under the inner arch
+const ACHILLES = { a: [0, 0.055, -0.037], b: [0, 0.14, -0.031], r: 0.0065 };
+const TOE_TIP = TOES[0][1].map((v, i) => v + (i === 2 ? TOES[0][2] : 0));  // front of the big toe
+const SDF_TOP = 0.17;                   // rings below this height are fitted to the foot and ankle model
+const FOOT_BEND = 0.05;
+
+const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
+const smax = (a, b, k) => -smin(-a, -b, k);
+function ellipsoid(x, y, z, { c, r }) {
+  const px = (x - c[0]) / r[0], py = (y - c[1]) / r[1], pz = (z - c[2]) / r[2];
+  const k0 = Math.hypot(px, py, pz), k1 = Math.hypot(px / r[0], py / r[1], pz / r[2]);
+  return k1 > 1e-12 ? (k0 * (k0 - 1)) / k1 : -Math.min(...r);
+}
+function capsule(x, y, z, a, b, r) {
+  const bx = b[0] - a[0], by = b[1] - a[1], bz = b[2] - a[2], px = x - a[0], py = y - a[1], pz = z - a[2];
+  const h = clamp((px * bx + py * by + pz * bz) / (bx * bx + by * by + bz * bz), 0, 1);
+  return Math.hypot(px - bx * h, py - by * h, pz - bz * h) - r;
+}
+// Radial distance outside a superellipse |x/a|^n + |y/b|^n = 1 (exact on the curve itself).
+function superDist(dx, dy, a, b, n) {
+  const rho = Math.hypot(dx, dy);
+  if (rho < 1e-12) return -Math.min(a, b);
+  const f = Math.pow(Math.abs(dx / a), n) + Math.pow(Math.abs(dy / b), n);
+  return rho * (1 - Math.pow(f, -1 / n));
+}
 
 const columns = (table, n) => Array.from({ length: n }, (_, c) => table.map(row => row[c]));
 
 function tables() {
-  const leg = columns(LEG, 7), pel = columns(PELVIS, 6), foot = columns(FOOT, 5);
+  const leg = columns(LEG, 7), pel = columns(PELVIS, 6);
+  const mid = { outer: monotone(MIDFOOT.z, MIDFOOT.outer), inner: monotone(MIDFOOT.z, MIDFOOT.inner), top: monotone(MIDFOOT.z, MIDFOOT.top) };
   return {
     leg: leg.slice(1).map(col => monotone(leg[0], col)),
     pel: pel.slice(1).map(col => monotone(pel[0], col)),
-    foot: foot.slice(1).map(col => monotone(foot[0], col)),
+    mid,
   };
 }
 
@@ -76,10 +113,7 @@ function bumps(ty, phi) {
     + 0.007 * at(0.37, 0.05, -PI / 2 - 0.5, 0.6)            // inner calf
     + 0.004 * at(0.40, 0.05, -PI / 2 + 0.6, 0.5)            // outer calf
     + 0.002 * at(0.30, 0.12, PI / 2 + 0.25, 0.25)           // shin
-    + 0.003 * at(0.62, 0.08, 0.4, 0.5)                      // outer thigh
-    + 0.006 * at(0.095, 0.013, PI, 0.45)                    // inner ankle bone
-    + 0.005 * at(0.080, 0.013, 0, 0.45)                     // outer ankle bone
-    - 0.004 * (at(0.13, 0.04, -PI / 2 + 0.55, 0.25) + at(0.13, 0.04, -PI / 2 - 0.55, 0.25)); // beside the Achilles
+    + 0.003 * at(0.62, 0.08, 0.4, 0.5);                     // outer thigh
 }
 
 const spow = (v, p) => Math.sign(v) * Math.pow(Math.abs(v), p);
@@ -149,63 +183,133 @@ export function buildBody(shape = {}, { segments = 64, ringStep = 0.01 } = {}) {
   const H = Math.max(2, Math.round((cutY - ANKLE) / ringStep) + 1);
   const ys = Array.from({ length: H }, (_, i) => (i === 0 ? cutY : cutY - ((cutY - ANKLE) * i) / (H - 1)));
 
-  // Foot path, relative to the ankle centre: a quarter bend then a straight run to the toes.
+  const ankle = legSection(ANKLE);  // [cx, cz, ...]
+  const ax = ankle[0], az = ankle[1];
+
+  // The foot and ankle as a signed-distance field (negative inside), for the left leg in world
+  // coordinates: heel, midfoot with a raised inner arch, five toes, ankle bones and Achilles
+  // tendon, smoothly joined to the leg's own cross-sections above the ankle.
+  const cosT = Math.cos(TOE_OUT), sinT = Math.sin(TOE_OUT), zLast = MIDFOOT.z[MIDFOOT.z.length - 1];
+  function footField(x, y, z) {
+    const qx = x - ax, qz = z - az;
+    const fx = qx * cosT - qz * sinT, fz = qx * sinT + qz * cosT;     // the foot's own frame
+    const zc = clamp(fz, MIDFOOT.z[0], zLast);
+    const xo = T.mid.outer(zc), xi = T.mid.inner(zc), top = T.mid.top(zc);
+    // Domed across the top, highest over the big-toe side and lower toward the outer edge.
+    const halfW = (xo - xi) / 2, dx = fx - (xo + xi) / 2, dy = y - 0.004;
+    const up = (top - 0.004) * (1 - 0.24 * smoothstep(xi + 0.3 * halfW, xo, fx));
+    let d = superDist(dx, dy, halfW, dy >= 0 ? up : 0.012, 2.15);
+    const ballEnd = lerp(BALL_LINE[0], BALL_LINE[1], clamp((fx - xi) / (xo - xi), 0, 1));   // slopes back to the little toe
+    d = smax(smax(d, MIDFOOT.z[0] - fz, 0.02), fz - ballEnd, 0.015);
+    d = smin(d, ellipsoid(fx, y, fz, HEEL), 0.012);
+    let toes = Infinity;
+    for (const [a, b, r] of TOES) toes = smin(toes, capsule(fx, y, fz, a, b, r), 0.009);
+    d = smin(d, toes, 0.008);
+    d = smax(d, -ellipsoid(fx, y, fz, ARCH), 0.008);
+    if (y > 0.035) {                                                   // the leg above
+      const [cx, cz, rO, rI, rF, rB] = legSection(toTable(Math.max(y, ANKLE)));
+      const dx = x - cx, dz = z - cz;
+      const col = smax(superDist(dx, dz, dx >= 0 ? rO : rI, dz >= 0 ? rF : rB, 2.15), 0.05 - y, 0.02);
+      d = smin(d, col, 0.03);
+    }
+    for (const bone of ANKLE_BONES) d = smin(d, ellipsoid(qx, y, qz, bone), 0.009);
+    d = smin(d, capsule(qx, y, qz, ACHILLES.a, ACHILLES.b, ACHILLES.r), 0.014);
+    for (const side of [-1, 1]) d = smax(d, -capsule(qx, y, qz, [0.019 * side, 0.07, -0.043], [0.017 * side, 0.12, -0.040], 0.004), 0.012);
+    return smax(d, -y, 0.007);                                         // the floor
+  }
+  // Furthest point along a ray from inside the foot that is still inside it.
+  function castOut(ox, oy, oz, dx, dy, dz, rmax = 0.085) {
+    const f = r => footField(ox + dx * r, oy + dy * r, oz + dz * r);
+    let r = rmax;
+    while (r > 0 && f(r) > 0) r -= 0.002;
+    if (r <= 0) return 0;
+    let lo = r, hi = Math.min(rmax, r + 0.002);
+    for (let it = 0; it < 14; it++) { const m = (lo + hi) / 2; if (f(m) > 0) hi = m; else lo = m; }
+    return lo;
+  }
+
+  // Foot path, relative to the ankle centre: a quarter bend down round the heel, then a smooth
+  // run along the middle of the foot that drifts toward the big toe as the smaller toes end.
   const arcLen = (FOOT_BEND * PI) / 2;
-  const arcEnd = [0, -FOOT_BEND, FOOT_BEND];
-  const straight = TOE_TIP.map((v, i) => v - arcEnd[i]);
-  const straightLen = Math.hypot(...straight);
-  const footLen = arcLen + straightLen;
-  const Mf = Math.max(4, Math.round(footLen / ringStep));
+  const run = [                                          // x, y above the ankle centre, z
+    [0, -FOOT_BEND, FOOT_BEND], [0, 0.022 - ANKLE, 0.10], [-0.003, 0.016 - ANKLE, 0.13],
+    [-0.009, 0.013 - ANKLE, 0.155], [-0.016, 0.0128 - ANKLE, 0.168], [TOE_TIP[0], TOE_TIP[1] - ANKLE, TOE_TIP[2]],
+  ];
+  const runPts = [];                                     // Catmull-Rom through `run`, finely sampled
+  for (let i = 0; i < run.length - 1; i++) {
+    const p0 = run[Math.max(0, i - 1)], p1 = run[i], p2 = run[i + 1], p3 = run[Math.min(run.length - 1, i + 2)];
+    for (let k = 0; k < 40; k++) {
+      const u = k / 40, u2 = u * u, u3 = u2 * u;
+      runPts.push([0, 1, 2].map(c => 0.5 * (2 * p1[c] + (-p0[c] + p2[c]) * u + (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * u2 + (-p0[c] + 3 * p1[c] - 3 * p2[c] + p3[c]) * u3)));
+    }
+  }
+  runPts.push(run[run.length - 1]);
+  const runLen = [0];
+  for (let i = 1; i < runPts.length; i++) runLen.push(runLen[i - 1] + Math.hypot(...runPts[i].map((v, c) => v - runPts[i - 1][c])));
+  const footLen = arcLen + runLen[runLen.length - 1];
   function footFrame(d) {
     if (d <= arcLen) {
       const al = d / FOOT_BEND;
       return { p: [0, -FOOT_BEND * Math.sin(al), FOOT_BEND - FOOT_BEND * Math.cos(al)], t: [0, -Math.cos(al), Math.sin(al)] };
     }
-    const u = (d - arcLen) / straightLen;
-    return { p: arcEnd.map((v, i) => v + straight[i] * u), t: straight.map(v => v / straightLen) };
+    const s = Math.min(d - arcLen, runLen[runLen.length - 1]);
+    let i = 1;
+    while (i < runLen.length - 1 && runLen[i] < s) i++;
+    const u = (s - runLen[i - 1]) / (runLen[i] - runLen[i - 1] || 1);
+    const p = runPts[i - 1].map((v, c) => v + (runPts[i][c] - v) * u);
+    const t = runPts[i].map((v, c) => v - runPts[i - 1][c]), tl = Math.hypot(...t);
+    return { p, t: t.map(v => v / tl) };
   }
+  // Rings along the foot: every 6 mm round the heel, the usual spacing along the arch, then every
+  // 5 mm over the toes.
+  const ds = [], fineFrom = footLen - 0.065;
+  for (let d = 0.006; d < arcLen - 1e-9; d += 0.006) ds.push(d);
+  for (let d = arcLen; d < fineFrom - 1e-9; d += ringStep) ds.push(d);
+  const tipR = TOES[0][2];                              // round the big toe's tip like a dome
+  for (let d = ds[ds.length - 1] + 0.005; d < footLen - tipR - 1e-9; d += 0.005) ds.push(d);
+  for (const a of [90, 67.5, 45, 22.5]) ds.push(footLen - tipR * (1 - Math.cos((a * PI) / 180)));
+  ds.push(footLen);
+  const Mf = ds.length;
 
   const R = H + Mf;            // rings per leg
   const ringCount = 2 * R;
   const pos = new Float32Array(ringCount * N * 3);
   const pelvisRing = new Uint8Array(R);
-  const ankle = legSection(ANKLE);  // [cx, cz, ...]
-  const ax = ankle[0], az = ankle[1];
 
-  // Left leg rings.
+  // Left leg rings; below SDF_TOP each point is cast out from the ring's centre onto the
+  // foot-and-ankle field, through where the table would put it.
   for (let r = 0; r < H; r++) {
-    const { ring, pelvis } = horizontalRing(ys[r]);
+    const y = ys[r], { ring, pelvis } = horizontalRing(y);
     pelvisRing[r] = pelvis ? 1 : 0;
+    const fit = !pelvis && y < SDF_TOP, [cx, cz] = fit ? legSection(toTable(y)) : [0, 0];
     for (let k = 0; k < N; k++) {
       const i = (r * N + k) * 3;
-      pos[i] = ring[k * 2]; pos[i + 1] = ys[r]; pos[i + 2] = ring[k * 2 + 1];
+      let px = ring[k * 2], pz = ring[k * 2 + 1];
+      if (fit) {                                         // eases into the table rings just below SDF_TOP
+        const dx = px - cx, dz = pz - cz, l = Math.hypot(dx, dz) || 1;
+        const rr = lerp(castOut(cx, y, cz, dx / l, 0, dz / l), l, smoothstep(SDF_TOP - 0.035, SDF_TOP, y));
+        px = cx + (dx / l) * rr; pz = cz + (dz / l) * rr;
+      }
+      pos[i] = px; pos[i + 1] = y; pos[i + 2] = pz;
     }
   }
   for (let j = 1; j <= Mf; j++) {
-    const r = H + j - 1, d = (footLen * j) / Mf;
+    const r = H + j - 1, d = ds[j - 1];
     const { p, t } = footFrame(d);
     const turn = TOE_OUT * smoothstep(0, 0.06, d), cosO = Math.cos(turn), sinO = Math.sin(turn);
-    const up = [0, t[2], -t[1]];               // t x (1, 0, 0)
-    const dd = Math.min(d, FOOT[FOOT.length - 1][0]);
-    let [rO, rI, rU, rD] = T.foot.map(f => f(dd));
-    const tipStart = footLen - TIP_ROUND;
-    if (d > tipStart) {
-      const q = clamp((d - tipStart) / TIP_ROUND, 0, 1), sc = Math.sqrt(Math.max(0, 1 - q * q));
-      rO *= sc; rI *= sc; rU *= sc; rD *= sc;
-    }
-    const ty = ANKLE + p[1];
+    // Ring frame: `side` is the outward x axis made square to the path, `up` = t x side.
+    const sx0 = 1 - t[0] * t[0], sl = Math.hypot(sx0, -t[0] * t[1], -t[0] * t[2]);
+    const side = [sx0 / sl, (-t[0] * t[1]) / sl, (-t[0] * t[2]) / sl];
+    const up = [t[1] * side[2] - t[2] * side[1], t[2] * side[0] - t[0] * side[2], t[0] * side[1] - t[1] * side[0]];
+    const ox = ax + p[0] * cosO + p[2] * sinO, oy = ANKLE + p[1], oz = az - p[0] * sinO + p[2] * cosO;
     for (let k = 0; k < N; k++) {
-      const phi = legAngle(k, N, No), c = Math.cos(phi), s = Math.sin(phi);
-      const bump = j === Mf ? 0 : bumps(ty, phi) * (1 - smoothstep(0.02, 0.06, d));
-      const lat = spow(c, 2 / 2.15) * (c >= 0 ? rO : rI) + c * bump;
-      const vert = spow(s, 2 / 2.15) * (s >= 0 ? rU : rD) + s * bump;
-      let x = p[0] + lat, y = p[1] + up[1] * vert, z = p[2] + up[2] * vert;
-      const rx = x * cosO + z * sinO, rz = -x * sinO + z * cosO;  // toes turn slightly out
-      x = ax + rx; z = az + rz; y = ANKLE + y;
-      const kk = 0.004;
-      y = SOLE + kk * Math.log1p(Math.exp((y - SOLE) / kk));        // flat sole
       const i = (r * N + k) * 3;
-      pos[i] = x; pos[i + 1] = y; pos[i + 2] = z;
+      if (j === Mf) { pos[i] = ox; pos[i + 1] = oy; pos[i + 2] = oz; continue; }   // the tip closes to a point
+      const phi = legAngle(k, N, No), c = Math.cos(phi), s = Math.sin(phi);
+      const lx = c * side[0] + s * up[0], ly = c * side[1] + s * up[1], lz = c * side[2] + s * up[2];
+      const dx = lx * cosO + lz * sinO, dz = -lx * sinO + lz * cosO;
+      const rr = castOut(ox, oy, oz, dx, ly, dz);
+      pos[i] = ox + dx * rr; pos[i + 1] = oy + ly * rr; pos[i + 2] = oz + dz * rr;
     }
   }
   // Right leg mirrors the left.
