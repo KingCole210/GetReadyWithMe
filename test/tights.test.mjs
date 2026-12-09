@@ -345,12 +345,13 @@ test('a piece torn right out does not hang in the hole after letting go', () => 
   assert.equal(loose, 0, `${loose} loose faces left in the hole`);
 });
 
-test('like real sheer tights, the top over the hips and the toe are knit denser than the leg', () => {
+test('one even pair of tights: the top over the hips only a shade denser than the leg; a denser toe', () => {
   for (const d of [10, 20, 40]) {
-    assert.ok(pantyCoverage(d) > tightsCoverage(d) + 0.08, `${d}D panty ${pantyCoverage(d).toFixed(2)}`);
+    const extra = pantyCoverage(d) - tightsCoverage(d);
+    assert.ok(extra > 0.015 && extra < 0.09, `${d}D panty ${pantyCoverage(d).toFixed(2)} vs leg ${tightsCoverage(d).toFixed(2)}`);
     assert.ok(toeCoverage(d) > tightsCoverage(d) + 0.08, `${d}D toe ${toeCoverage(d).toFixed(2)}`);
   }
-  for (const d of [10, 20, 40, 80]) assert.ok(pantyCoverage(d) < 0.97 && toeCoverage(d) < 0.98);
+  for (const d of [10, 20, 40, 80]) assert.ok(pantyCoverage(d) <= 0.97 && toeCoverage(d) < 0.98);
   assert.ok(pantyCoverage(10) < pantyCoverage(40), 'thicker tights, thicker top');
 });
 

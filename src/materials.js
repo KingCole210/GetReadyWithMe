@@ -275,15 +275,14 @@ export function makeTightsMaterial({ color, denier, top, crotch }) {
       .replace('#include <common>', '#include <common>\nuniform float uCoverage;\nuniform float uTop;\nuniform float uCrotch;\nuniform float uPanty;\nuniform float uToe;\nvarying float vStretch;\nvarying vec2 vMetric;\nvarying float vTorn;\nvarying vec2 vLadder;')
       .replace('#include <opaque_fragment>', `
         if (vTorn > 0.5) discard;                                                     // a hole or a ladder
-        // Real sheer tights: a denser panty over the hips, ending in a line round the top of each
-        // thigh (a little lower on the outside), with a fine seam up the middle; a denser toe.
+        // One even pair, sheer from the toes to the waistband: only a shade denser over the hips
+        // (fading in softly, no hard line), a fine seam up the middle, and a denser toe.
         float ax = abs(vWorld.x);
-        float pantyLine = uCrotch - 0.025 + 0.03 * smoothstep(0.03, 0.17, ax);
-        float panty = smoothstep(pantyLine - 0.0015, pantyLine + 0.0015, vWorld.y);
+        float pantyLine = uCrotch - 0.02 + 0.03 * smoothstep(0.03, 0.17, ax);
+        float panty = smoothstep(pantyLine - 0.02, pantyLine + 0.02, vWorld.y);
         float toe = smoothstep(0.112, 0.122, vWorld.z) * (1.0 - smoothstep(0.045, 0.055, vWorld.y));
-        float base = max(uCoverage, max(uPanty * panty, uToe * toe));
-        base = mix(base, 0.97, panty * (1.0 - smoothstep(0.0004, 0.0009, ax)) * step(uCrotch - 0.03, vWorld.y));   // centre seam
-        base = mix(base, min(1.0, base + 0.12), (1.0 - smoothstep(0.0, 0.0012, abs(vWorld.y - pantyLine - 0.002))) * step(0.03, ax));   // edge of the panty
+        float base = max(uCoverage, max(mix(uCoverage, uPanty, panty), uToe * toe));
+        base = mix(base, min(0.97, base + 0.25), panty * (1.0 - smoothstep(0.0003, 0.0008, ax)) * step(uCrotch - 0.03, vWorld.y));   // centre seam
         float cover = base / max(1.0, vStretch);
         cover = mix(cover, 0.92, smoothstep(0.22, 0.5, vTorn) * 0.7);                  // the knit rolls at a torn edge
         if (vLadder.y > 0.25) {                                                        // a ladder: one column of loops has dropped
