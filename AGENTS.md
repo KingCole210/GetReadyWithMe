@@ -8,16 +8,16 @@ changes what, and how.
 
 | Lane | Who | Owns | Branches |
 |------|-----|------|----------|
-| **Body & clothes** | Claude | `src/body.js` `src/tights.js` `src/skirt.js` `src/cloth.js` `src/briefs.js` `src/shoes.js` `src/cut.js` `src/walk.js` `src/materials.js` `src/stage.js` `src/camera.js` `src/gestures.js` `src/loop.js` `src/mathx.js` `src/outfit.js` `src/ui.js` `src/main.js` `src/config.js` `src/plugins.js` | `claude/<topic>` |
-| **Life sim** | the other agent | everything in `src/sim/` (needs, time of day, rooms, furniture, saving, menus: new systems), plus their own tests `test/sim-*.test.mjs` | `sim/<topic>` |
+| **Life sim** | Claude | everything in `src/sim/`, plus the files that tie the game together: `src/main.js` `src/plugins.js` `src/config.js` `src/ui.js` `src/outfit.js` `src/stage.js` `src/camera.js` `src/gestures.js` `src/loop.js` `page/template.html` `build.mjs` | `claude/<topic>` |
+| **Body & clothes** | the other agent | small changes to her and her clothes: `src/body.js` `src/tights.js` `src/skirt.js` `src/cloth.js` `src/briefs.js` `src/shoes.js` `src/cut.js` `src/walk.js` `src/materials.js` `src/mathx.js`, and their tests | `model/<topic>` |
 
 **Only edit files in your own lane.** If you need something changed in the other lane, write
 it under *Requests* at the bottom of this file, in the same branch as your work, and carry on
 without it.
 
-### How the life-sim lane plugs in
+### How new systems plug in
 
-The life-sim lane never needs to edit `main.js`. Each system is an **add-on**: one file in
+New life-sim systems don't need to edit `main.js`. Each system is an **add-on**: one file in
 `src/sim/`, made with `definePlugin` (see `src/plugins.js` and `src/sim/_template.js`), and
 listed in `src/sim/index.js`. An add-on gets:
 
@@ -35,17 +35,22 @@ listed in `src/sim/index.js`. An add-on gets:
 
 An add-on that throws is switched off with a console message; the game keeps running.
 
-**If an add-on needs something `game` doesn't offer**, add a request below. The body & clothes
-lane adds it to `game` in `main.js` (small additions only, never breaking what's there).
+**If an add-on needs something `game` doesn't offer**, the life-sim lane adds it to `game` in
+`main.js` (small additions, never breaking what's there).
+
+### Body & clothes changes
+
+Keep them small: one look or behaviour per branch (a colour, a shape, a stiffness). If a change
+needs a new setting, a new outfit option or a new button, that touches the life-sim lane's
+files: write a request below describing it.
 
 ### Shared files
 
 | File | Rule |
 |------|------|
-| `page/template.html` | Body & clothes lane owns it. In the EDIT ME block, the life-sim lane may add **one** `sim: { ... }` section for its own settings and nothing else. |
-| `src/config.js` | Body & clothes lane. Settings for add-ons go in the EDIT ME `sim` section and are read from `game.config.sim` (ask for it to be passed through: a request). |
+| `page/template.html` | Life-sim lane owns it. The body & clothes lane may change values inside the EDIT ME block (colours, lengths, shoe colours) but not its layout or names. |
 | `package.json` | Ask (a request) before adding a dependency. Never change the scripts. |
-| `HANDOFF.md` | Each lane writes only its own section (*Life sim* is the life-sim lane's). |
+| `HANDOFF.md` | Each lane writes only its own section. |
 | `AGENTS.md` | Either lane may add to *Requests* and *Notes*. Change the rules only if the human asks. |
 
 ## Workflow
