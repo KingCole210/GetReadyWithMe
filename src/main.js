@@ -100,7 +100,7 @@ function start() {
   const upper = buildUpper(body, { quality: quality.body.segments < 64 ? 'low' : 'high' });
   const skinUpper = makeSkinMaterial(outfit.skin.tone, { triplanar: true });
   const upperMesh = new THREE.Mesh(geometry({ positions: Float32Array.from(upper.positions), normals: Float32Array.from(upper.normals), uvs: null, indices: upper.indices },
-    { rest: [Float32Array.from(upper.positions), 3], restNormal: [Float32Array.from(upper.normals), 3] }), skinUpper);
+    { rest: [Float32Array.from(upper.positions), 3], restNormal: [Float32Array.from(upper.normals), 3], nail: [upper.nail, 1] }), skinUpper);
   upperMesh.castShadow = true;
   const topCut = buildTop(upper, armShare(body));
   const topMat = makeBriefsMaterial(outfit.top.color), topTrimMat = makeBindingMaterial(outfit.top.color);

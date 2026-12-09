@@ -1,4 +1,5 @@
 import { ARM } from './arm.js';
+import { handField } from './hand.js';
 
 // Her upper body as a smooth shape: anatomical pieces blended together, in world metres (y up,
 // z forward, x to her left). Negative inside. The left side is modelled; the right mirrors it.
@@ -141,5 +142,6 @@ export function armField(ax, y, z) {
   d = smin(d, fore, 0.02);
   d = smin(d, ellipsoid(ax, y, z, along(A.elbow, A.foreDir, 0.065, [0.012, 0, 0.006]), [0.024, 0.065, 0.021]), 0.022);     // forearm muscles
   d = smin(d, ellipsoid(ax, y, z, along(A.wrist, A.foreDir, -0.004, [-0.004, 0, -0.014]), [0.008, 0.008, 0.007]), 0.006);  // wrist bone
+  if (y < A.wrist[1] + 0.06) d = smin(d, handField(ax, y, z), 0.01);
   return d;
 }

@@ -273,8 +273,10 @@ export function upperWeightsAt(sk, x, y, z, out, arm = 0) {
   const a = arm * smoothstep(S[1] + 0.03, S[1] - 0.07, y);
   const past = (Math.abs(x) - E[0]) * d[0] + (y - E[1]) * d[1] + (z - E[2]) * d[2];   // beyond the elbow
   const fore = smoothstep(-0.025, 0.025, past);
+  const Wr = sk.wrist || ARM.wrist, fd = ARM.foreDir;
+  const hand = smoothstep(-0.01, 0.015, (Math.abs(x) - Wr[0]) * fd[0] + (y - Wr[1]) * fd[1] + (z - Wr[2]) * fd[2]);
   out[0] = (1 - a) * (1 - s); out[1] = (1 - a) * s * (1 - c); out[2] = (1 - a) * s * c;
-  out[3] = a * (1 - fore); out[4] = a * fore; out[5] = 0;
+  out[3] = a * (1 - fore); out[4] = a * fore * (1 - hand); out[5] = a * fore * hand;
   out[6] = x >= 0 ? 1 : -1;
   return out;
 }

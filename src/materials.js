@@ -191,15 +191,17 @@ function shadeUnderSkirt(shader, { varying = true } = {}) {
 function triplanarSkin(shader, scale) {
   shader.uniforms.uTriScale = { value: scale };
   shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute vec3 rest;\nattribute vec3 restNormal;\nvarying vec3 vRestP;\nvarying vec3 vRestN;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRestP = rest; vRestN = restNormal;');
+    .replace('#include <common>', '#include <common>\nattribute vec3 rest;\nattribute vec3 restNormal;\nattribute float nail;\nvarying vec3 vRestP;\nvarying vec3 vRestN;\nvarying float vNail;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRestP = rest; vRestN = restNormal; vNail = nail;');
   const tri = `
     vec3 triW() { vec3 w = pow(abs(vRestN), vec3(4.0)); return w / (w.x + w.y + w.z); }
     vec4 tri(sampler2D t) { vec3 w = triW(); return texture2D(t, vRestP.zy * uTriScale) * w.x + texture2D(t, vRestP.xz * uTriScale) * w.y + texture2D(t, vRestP.xy * uTriScale) * w.z; }`;
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\nuniform float uTriScale;\nvarying vec3 vRestP;\nvarying vec3 vRestN;' + tri)
-    .replace('#include <map_fragment>', 'diffuseColor *= tri(map);')
-    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * tri(roughnessMap).g;')
+    .replace('#include <common>', '#include <common>\nuniform float uTriScale;\nvarying vec3 vRestP;\nvarying vec3 vRestN;\nvarying float vNail;' + tri)
+    .replace('#include <map_fragment>', `diffuseColor *= tri(map);
+      float nailMask = smoothstep(0.2, 0.8, vNail);                                    // fingernails: pinker, paler at the tips, glossy
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.02, 0.86, 0.86) + vec3(0.06), nailMask);`)
+    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness * tri(roughnessMap).g, 0.22, nailMask);')
     .replace('#include <normal_fragment_maps>', `
       {
         vec3 w = triW();

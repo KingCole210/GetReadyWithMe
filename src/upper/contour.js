@@ -4,11 +4,11 @@
 // Surface nets on a grid of cell size h, evaluated only near the surface: a coarse pass finds
 // the blocks the surface passes through, then each of those is sampled finely. One vertex per
 // cell that the surface crosses, moved onto the surface; one quad per grid edge it crosses.
-export function surfaceNets(dist, { min, max, h, band = 1.6 }) {
+export function surfaceNets(dist, { min, max, h, band = 1.6, block = 4 }) {
   const NX = Math.ceil((max[0] - min[0]) / h) + 1, NY = Math.ceil((max[1] - min[1]) / h) + 1, NZ = Math.ceil((max[2] - min[2]) / h) + 1;
   const key = (i, j, k) => i + NX * (j + NY * k);
   const at = (i, j, k) => [min[0] + i * h, min[1] + j * h, min[2] + k * h];
-  const B = 8, field = new Map();
+  const B = block, field = new Map();
   const sample = (i, j, k) => {
     const q = key(i, j, k);
     let v = field.get(q);
@@ -181,7 +181,9 @@ export function clipBelow({ positions, indices }, y, axis = [0, 1, 0], where = n
   const idx = out.map(v => { if (used[v] < 0) { used[v] = keep.length; keep.push(v); } return used[v]; });
   const pos = new Float32Array(keep.length * 3);
   keep.forEach((v, i) => { for (let c = 0; c < 3; c++) pos[i * 3 + c] = P[v * 3 + c]; });
-  const mesh = { positions: pos, indices: Uint32Array.from(idx), kept: Int32Array.from(keep) };
+  const remap = new Int32Array(positions.length / 3).fill(-1);
+  for (let i = 0; i < remap.length; i++) remap[i] = used[i];
+  const mesh = { positions: pos, indices: Uint32Array.from(idx), kept: Int32Array.from(keep), remap };
   const onPlane = new Set([...made.values()].map(v => used[v]).filter(v => v >= 0));
   const loops = boundaryLoops(mesh.indices).filter(l => l.every(v => onPlane.has(v)));
   return { mesh, loops };
