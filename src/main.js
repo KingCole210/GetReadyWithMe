@@ -7,8 +7,9 @@ import { buildTights, stepTights, pinchTights, moveTightsPinch, releaseTights, s
 import { buildBriefs } from './briefs.js';
 import { buildShoes, shoeCovers } from './shoes.js';
 import { buildUpper } from './upper/index.js';
+import { armShare } from './upper/field.js';
 import { buildTop } from './top.js';
-import { createUpperDeformer, createSkeleton, walkPose, poseBones, createDeformer, legCapsules, uncarry, restBones, GAITS, strideTravel, createPace } from './walk.js';
+import { createUpperDeformer, armCapsules, createSkeleton, walkPose, poseBones, createDeformer, legCapsules, uncarry, restBones, GAITS, strideTravel, createPace } from './walk.js';
 import { buildSkirt, stepSkirt, grabSkirt, moveSkirtGrab, releaseSkirt, hemProfile, skirtMiddle } from './skirt.js';
 import { createRig, cutHidden } from './camera.js';
 import { createGestures } from './gestures.js';
@@ -101,7 +102,7 @@ function start() {
   const upperMesh = new THREE.Mesh(geometry({ positions: Float32Array.from(upper.positions), normals: Float32Array.from(upper.normals), uvs: null, indices: upper.indices },
     { rest: [Float32Array.from(upper.positions), 3], restNormal: [Float32Array.from(upper.normals), 3] }), skinUpper);
   upperMesh.castShadow = true;
-  const topCut = buildTop(upper);
+  const topCut = buildTop(upper, armShare(body));
   const topMat = makeBriefsMaterial(outfit.top.color), topTrimMat = makeBindingMaterial(outfit.top.color);
   const topMesh = new THREE.Mesh(geometry({ positions: Float32Array.from(topCut.positions), normals: Float32Array.from(topCut.normals), uvs: null, indices: topCut.indices }), topMat);
   const topTrim = new THREE.Mesh(geometry({ ...topCut.trim, uvs: null }), topTrimMat);
@@ -142,7 +143,7 @@ function start() {
   const posables = [bodyMesh, briefs, binding, bodice].map(posable);
   for (const mesh of [upperMesh, topMesh, topTrim]) {
     const p = posable(mesh);
-    p.def = createUpperDeformer(skeleton, p.restP);
+    p.def = createUpperDeformer(skeleton, p.restP, armShare(body));
     posables.push(p);
   }
 
@@ -181,11 +182,13 @@ function start() {
   const barefootStrides = strides;
   const mixPose = (a, b, t) => {
     const leg = (p, q) => ({ hip: p.hip + (q.hip - p.hip) * t, knee: p.knee + (q.knee - p.knee) * t, ankle: p.ankle + (q.ankle - p.ankle) * t, toe: p.toe + (q.toe - p.toe) * t, cross: p.cross + (q.cross - p.cross) * t });
-    return { left: leg(a.left, b.left), right: leg(a.right, b.right), pelvis: { roll: a.pelvis.roll + (b.pelvis.roll - a.pelvis.roll) * t, yaw: a.pelvis.yaw + (b.pelvis.yaw - a.pelvis.yaw) * t, bob: 0 } };
+    const arm = (p, q) => ({ swing: (p ? p.swing : 0) + ((q ? q.swing : 0) - (p ? p.swing : 0)) * t, bend: (p ? p.bend : 0) + ((q ? q.bend : 0) - (p ? p.bend : 0)) * t });
+    return { left: leg(a.left, b.left), right: leg(a.right, b.right), leftArm: arm(a.leftArm, b.leftArm), rightArm: arm(a.rightArm, b.rightArm), pelvis: { roll: a.pelvis.roll + (b.pelvis.roll - a.pelvis.roll) * t, yaw: a.pelvis.yaw + (b.pelvis.yaw - a.pelvis.yaw) * t, bob: 0 } };
   };
   const STILL = mixPose(walkPose(0), walkPose(0), 0);
   for (const side of [STILL.left, STILL.right]) side.hip = side.knee = side.ankle = side.cross = side.toe = 0;
   STILL.pelvis.roll = STILL.pelvis.yaw = 0;
+  STILL.leftArm = { swing: 0, bend: 0 }; STILL.rightArm = { swing: 0, bend: 0 };
   function poseAt(phase, amp) {
     const g = state.gaitMix < 1 ? mixPose(walkPose(phase, state.gaitFrom), walkPose(phase, state.gait), state.gaitMix) : walkPose(phase, state.gait);
     return mixPose(STILL, g, amp);
@@ -486,7 +489,7 @@ function start() {
       pose = state.walkAmp > 0 ? poseAt(state.walkPhase, state.walkAmp) : null;
       const placed = awayFromHome();
       bones = pose ? poseBones(skeleton, pose, placed ? state.root : null) : (placed || shoesOn) ? poseBones(skeleton, STILL, placed ? state.root : null) : restBones();
-      const legs = (pose || placed || shoesOn || was > 0) ? { pelvis: bones.pelvis, capsules: legCapsules(bones, skeleton), profileBelow: pose ? body.crotchY + 0.02 : -Infinity } : null;
+      const legs = (pose || placed || shoesOn || was > 0) ? { pelvis: bones.pelvis, capsules: [...legCapsules(bones, skeleton), ...armCapsules(bones, skeleton)], profileBelow: pose ? body.crotchY + 0.02 : -Infinity } : null;
       const worn = wearing();
       if (worn.mesh && worn.mesh.visible) {
         stepSkirt(worn.cloth, 1 / 60, { body, windOn: state.wind && !reduceMotion, windStrength: config.wind.strength, time: state.time - (state.windStart || 0), pose: legs });

@@ -74,13 +74,16 @@ export function surfaceNets(dist, { min, max, h, band = 1.6 }) {
     around(0); around(1); around(2);
   }
   const positions = Float32Array.from(pos);
-  // onto the surface: a couple of Newton steps along the gradient
-  for (let it = 0; it < 3; it++) {
+  // onto the surface: Newton steps along the gradient (four samples on a small tetrahedron give
+  // both the value and the gradient)
+  for (let it = 0; it < 2; it++) {
     for (let v = 0; v < positions.length; v += 3) {
-      const x = positions[v], y = positions[v + 1], z = positions[v + 2], d = dist(x, y, z), e = h * 0.05;
-      const gx = (dist(x + e, y, z) - dist(x - e, y, z)) / (2 * e), gy = (dist(x, y + e, z) - dist(x, y - e, z)) / (2 * e), gz = (dist(x, y, z + e) - dist(x, y, z - e)) / (2 * e);
-      const g2 = gx * gx + gy * gy + gz * gz || 1, s = Math.max(-h, Math.min(h, d / g2));
-      positions[v] = x - gx * s; positions[v + 1] = y - gy * s; positions[v + 2] = z - gz * s;
+      const x = positions[v], y = positions[v + 1], z = positions[v + 2], e = h * 0.05;
+      const a = dist(x + e, y - e, z - e), b = dist(x - e, y - e, z + e), c = dist(x - e, y + e, z - e), dd = dist(x + e, y + e, z + e);
+      const d = (a + b + c + dd) / 4;
+      const gx = (a - b - c + dd) / (4 * e), gy = (-a - b + c + dd) / (4 * e), gz = (-a + b - c + dd) / (4 * e);
+      const g2 = gx * gx + gy * gy + gz * gz || 1, st = Math.max(-h, Math.min(h, d / g2));
+      positions[v] = x - gx * st; positions[v + 1] = y - gy * st; positions[v + 2] = z - gz * st;
     }
   }
   // weld vertices that landed on the same spot (the surface through a grid corner)
@@ -104,7 +107,8 @@ export function fieldNormals(dist, positions, eps = 1e-4) {
   const n = new Float32Array(positions.length);
   for (let v = 0; v < positions.length; v += 3) {
     const x = positions[v], y = positions[v + 1], z = positions[v + 2];
-    const gx = dist(x + eps, y, z) - dist(x - eps, y, z), gy = dist(x, y + eps, z) - dist(x, y - eps, z), gz = dist(x, y, z + eps) - dist(x, y, z - eps);
+    const a = dist(x + eps, y - eps, z - eps), b = dist(x - eps, y - eps, z + eps), c = dist(x - eps, y + eps, z - eps), d = dist(x + eps, y + eps, z + eps);
+    const gx = a - b - c + d, gy = -a - b + c + d, gz = -a + b - c + d;
     const l = Math.hypot(gx, gy, gz) || 1;
     n[v] = gx / l; n[v + 1] = gy / l; n[v + 2] = gz / l;
   }
@@ -141,8 +145,9 @@ export function boundaryLoops(indices) {
   return loops;
 }
 
-// Keep the part of a mesh at or above height y, cutting triangles along the plane.
-export function clipBelow({ positions, indices }, y, axis = [0, 1, 0]) {
+// Keep the part of a mesh at or above height y, cutting triangles along the plane. With
+// `where`, only triangles whose middle passes where(x, y, z) are cut or dropped; the rest stay.
+export function clipBelow({ positions, indices }, y, axis = [0, 1, 0], where = null) {
   const P = Array.from(positions), out = [], made = new Map();
   const h = v => (P[v * 3] * axis[0] + P[v * 3 + 1] * axis[1] + P[v * 3 + 2] * axis[2]) - y;
   const cut = (a, b) => {
@@ -158,6 +163,7 @@ export function clipBelow({ positions, indices }, y, axis = [0, 1, 0]) {
   };
   for (let t = 0; t < indices.length; t += 3) {
     const tri = [indices[t], indices[t + 1], indices[t + 2]], above = tri.map(v => h(v) >= 0);
+    if (where && !where(...[0, 1, 2].map(c => (P[tri[0] * 3 + c] + P[tri[1] * 3 + c] + P[tri[2] * 3 + c]) / 3))) { out.push(...tri); continue; }
     const n = above.filter(Boolean).length;
     if (n === 3) { out.push(...tri); continue; }
     if (n === 0) continue;

@@ -182,3 +182,45 @@ test('walking, her shoulders turn against her hips and stay level', () => {
   assert.ok(Math.sign(yaw(b.upper.chest)) !== Math.sign(yaw(b.pelvis)) || Math.abs(yaw(b.upper.chest)) < 1e-3, 'chest counter-rotates');
   assert.ok(Math.abs(b.upper.chest[4]) < Math.abs(b.pelvis[4]) + 1e-9, 'shoulders more level than the hips');
 });
+
+import { armCapsules } from '../src/walk.js';
+import { armShare } from '../src/upper/field.js';
+
+test('walking in every way, her arms swing clear of her hips', () => {
+  const lowerDef = createDeformer(sk, body.positions), low = new Float32Array(body.positions.length);
+  for (const gait of Object.keys(GAITS)) {
+    let swingSeen = 0;
+    for (let k = 0; k < 12; k++) {
+      const b = poseBones(sk, walkPose(k / 12, gait));
+      lowerDef.deform(b, body.positions, low);
+      const caps = armCapsules(b, sk);
+      swingSeen = Math.max(swingSeen, Math.abs(caps[1][1][2] - caps[1][0][2]));
+      for (const [A, B, ra, rb] of caps) {
+        for (let t = 0; t <= 1; t += 0.25) {
+          const p = [0, 1, 2].map(c => A[c] + (B[c] - A[c]) * t), r = ra + (rb - ra) * t;
+          if (p[1] > body.cutY) continue;            // the waist and below: hips, thighs
+          let best = Infinity;
+          for (let i = 0; i < low.length; i += 3) best = Math.min(best, Math.hypot(low[i] - p[0], low[i + 1] - p[1], low[i + 2] - p[2]));
+          assert.ok(best - r > 0.004, `${gait} ${k}: arm ${((best - r) * 1000).toFixed(1)} mm off her hip`);
+        }
+      }
+    }
+    assert.ok(swingSeen > 0.03, `${gait}: forearms swing ${swingSeen.toFixed(3)} m`);
+  }
+});
+
+test('her arm skin follows the arm bones; her ribs stay with her chest', () => {
+  const share = armShare(body);
+  const def = createUpperDeformer(sk, upper.positions, share), out = new Float32Array(upper.positions.length);
+  const b = poseBones(sk, walkPose(0.25, 'Walk'));
+  def.deform(b, upper.positions, out);
+  let armMoved = 0, ribMoved = 0;
+  for (let i = 0; i < upper.positions.length; i += 3) {
+    const x = upper.positions[i], y = upper.positions[i + 1], z = upper.positions[i + 2];
+    const dz = Math.abs(out[i + 2] - z);
+    if (x > 0.2 && y < 0.9) armMoved = Math.max(armMoved, dz);                 // a left wrist
+    if (Math.abs(x) < 0.1 && y > 1.15 && y < 1.25) ribMoved = Math.max(ribMoved, Math.hypot(out[i] - x, out[i + 2] - z));
+  }
+  assert.ok(armMoved > 0.04, `wrist moved ${armMoved.toFixed(3)} m`);
+  assert.ok(ribMoved < 0.02, `ribs moved ${ribMoved.toFixed(3)} m`);
+});

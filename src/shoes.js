@@ -5,7 +5,7 @@
 // shoe also sets her stance: the foot tips down onto the ball, the toes stay flat on the floor,
 // and the heel post reaches straight down to the floor (see heelStance in walk.js).
 import { smoothstep } from './mathx.js';
-import { cutFromSkin, topology, relax, vertexNormals, addBinding } from './cut.js';
+import { cutFromSkin, topology, relax, vertexNormals, addBinding, smoothLoop } from './cut.js';
 import { heelStance } from './walk.js';
 
 export const SHOE_STYLES = ['Heels', 'Sneakers', 'Ankle boots'];
@@ -344,23 +344,6 @@ function grow(rest, restN, extra) {
   return { rest: r, restN: rn };
 }
 
-// An edge loop with its zig-zags taken out: the cut follows mesh triangles, so the vertices
-// along it wander; those that stick out from the line of their neighbours are dropped.
-function smoothLoop(loop, x) {
-  let out = loop.slice();
-  for (let pass = 0; pass < 2; pass++) {
-    const keep = [];
-    for (let i = 0; i < out.length; i++) {
-      const a = out[(i + out.length - 1) % out.length], v = out[i], b = out[(i + 1) % out.length];
-      const ab = [0, 1, 2].map(c => x[b * 3 + c] - x[a * 3 + c]), av = [0, 1, 2].map(c => x[v * 3 + c] - x[a * 3 + c]);
-      const L = Math.hypot(...ab) || 1, t = (av[0] * ab[0] + av[1] * ab[1] + av[2] * ab[2]) / (L * L);
-      const off = Math.hypot(...av.map((d, c) => d - ab[c] * t));
-      if (off < 0.35 * L || i % 2 === 1 || out.length < 24) keep.push(v);
-    }
-    out = keep;
-  }
-  return out;
-}
 
 // A stiff upper doesn't show every little bump of the foot: a few rounds of smoothing, never
 // letting the leather sink more than half its offset toward the skin.

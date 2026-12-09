@@ -90,3 +90,26 @@ test('fits the phone: triangle budget and build time', () => {
   assert.ok(lowMs < 1500, `low build ${lowMs.toFixed(0)} ms`);
   assert.ok(highMs < 4000, `high build ${highMs.toFixed(0)} ms`);
 });
+
+import { ARM } from '../src/upper/arm.js';
+
+test('her arms: upper arm and forearm in proportion, elbows at her waist, hanging just clear of her sides', () => {
+  const len = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  assert.ok(Math.abs(len(ARM.shoulder, ARM.elbow) - 0.29) < 0.02);
+  assert.ok(Math.abs(len(ARM.elbow, ARM.wrist) - 0.24) < 0.02);
+  assert.ok(ARM.elbow[1] > 1.02 && ARM.elbow[1] < 1.12, `elbow at ${ARM.elbow[1]}`);
+  // the skin reaches down to the wrist on both sides
+  let lowL = Infinity, lowR = Infinity;
+  for (let i = 0; i < up.positions.length; i += 3) {
+    if (up.positions[i] > 0.15) lowL = Math.min(lowL, up.positions[i + 1]);
+    if (up.positions[i] < -0.15) lowR = Math.min(lowR, up.positions[i + 1]);
+  }
+  assert.ok(lowL < ARM.wrist[1] + 0.01 && lowR < ARM.wrist[1] + 0.01, `arms end at ${lowL.toFixed(3)} / ${lowR.toFixed(3)}`);
+  // below the armpit there's air between arm and body: the field is positive between them
+  const d = up.field;
+  for (const y of [1.08, 1.15, 1.2]) {
+    let gap = false;
+    for (let x = 0.12; x < 0.24; x += 0.002) if (d(x, y, ARM.elbow[2]) > 0.003) { gap = true; break; }
+    assert.ok(gap, `arm joined to her side at ${y}`);
+  }
+});

@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { buildBody } from '../src/body.js';
 import { buildUpper } from '../src/upper/index.js';
 import { buildTop, TOP } from '../src/top.js';
+import { armShare } from '../src/upper/field.js';
 
 const body = buildBody({}, { segments: 48, ringStep: 0.012 });
 const up = buildUpper(body, { quality: 'low' });
-const top = buildTop(up);
+const top = buildTop(up, armShare(body));
 
 test('the tank top covers her chest and back, from the hem to the neckline', () => {
   const P = top.positions;
@@ -31,6 +32,7 @@ test('her arms, shoulders tips and neck stay bare', () => {
     const A = TOP.armholeShape;
     assert.ok(Math.hypot((ax - A.c[0]) / A.r[0], (y - A.c[1]) / A.r[1]) > 0.95, `fabric on the arm at ${ax.toFixed(3)}, ${y.toFixed(3)}`);
     assert.ok(y < 1.45, 'fabric up the neck');
+    assert.ok(armShare(body)(P[i], y, P[i + 2]) < 0.6, `fabric on the arm at ${P[i].toFixed(3)}, ${y.toFixed(3)}`);
   }
 });
 

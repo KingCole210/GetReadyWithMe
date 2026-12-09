@@ -3,6 +3,7 @@
 // with smooth weights that depend only on where the point sits at rest. So the skin, the briefs
 // and the tights all move together, and the cloth keeps simulating in the resting frame.
 import { smoothstep, clamp } from './mathx.js';
+import { ARM } from './upper/arm.js';
 
 
 // Ring centre of the left leg nearest height y.
@@ -34,6 +35,7 @@ export function createSkeleton(body) {
     shoe: null,                          // a shoe's stance and floor contacts (see heelStance)
     // the upper body: the spine bends at the waist and below the chest; the neck at its base
     cutY: body.cutY, spine: [0, body.cutY + 0.03, -0.01], chest: [0, 1.27, -0.012], neck: [0, 1.43, -0.006],
+    shoulder: ARM.shoulder, elbow: ARM.elbow, wrist: ARM.wrist,
   };
   sk.contacts = [
     { p: sk.heel, bone: 2 }, { p: fromFoot(0.004, 0, 0.1), bone: 2 }, { p: sk.toe, bone: 3 },
@@ -45,9 +47,9 @@ export function createSkeleton(body) {
 // heel-strike strength; roll/yaw: hip sway; cross: how far each foot is placed toward the middle
 // (a catwalk puts one foot in front of the other).
 export const GAITS = {
-  Walk: { rate: 0.9, hip: 0.36, knee: 1.0, push: 0.32, strike: 0.2, roll: 0.035, yaw: 0.06, cross: 0.0 },
-  Stroll: { rate: 0.72, hip: 0.27, knee: 0.85, push: 0.22, strike: 0.14, roll: 0.03, yaw: 0.05, cross: 0.0 },
-  Catwalk: { rate: 0.95, hip: 0.34, knee: 0.9, push: 0.42, strike: 0.08, roll: 0.075, yaw: 0.11, cross: 0.07 },
+  Walk: { rate: 0.9, hip: 0.36, knee: 1.0, push: 0.32, strike: 0.2, roll: 0.035, yaw: 0.06, cross: 0.0, arms: 0.3 },
+  Stroll: { rate: 0.72, hip: 0.27, knee: 0.85, push: 0.22, strike: 0.14, roll: 0.03, yaw: 0.05, cross: 0.0, arms: 0.2 },
+  Catwalk: { rate: 0.95, hip: 0.34, knee: 0.9, push: 0.42, strike: 0.08, roll: 0.075, yaw: 0.11, cross: 0.07, arms: 0.17 },
 };
 
 // The pose at a point in the cycle (0..1): joint angles in radians, pitch about x (positive
@@ -70,8 +72,11 @@ export function walkPose(phase, gait = 'Walk') {
     };
   };
   const a = 2 * Math.PI * phase;
+  // each arm swings with the opposite leg; the elbow bends a little more as it comes forward
+  const arm = p => { const sw = Math.sin(2 * Math.PI * p); return { swing: (g.arms || 0) * sw, bend: (g.arms || 0) * (0.25 + 0.35 * Math.max(0, sw)) }; };
   return {
     left: leg(phase), right: leg(phase + 0.5),
+    leftArm: arm(phase + 0.5), rightArm: arm(phase),
     pelvis: { roll: g.roll * Math.sin(a), yaw: g.yaw * Math.sin(a), bob: 0 },
   };
 }
@@ -129,7 +134,14 @@ export function poseBones(sk, pose, root = null) {
   const twist = -pose.pelvis.yaw * 1.25, level = -pose.pelvis.roll * 0.85;
   const spine = mul(P, mul(rotAbout(1, twist * 0.5, sk.spine || [0, 1.13, 0]), rotAbout(2, level * 0.6, sk.spine || [0, 1.13, 0])));
   const chest = mul(spine, mul(rotAbout(1, twist * 0.5, sk.chest || [0, 1.27, 0]), rotAbout(2, level * 0.4, sk.chest || [0, 1.27, 0])));
-  bones.upper = { spine, chest, neck: chest };
+  // arms: swing at the shoulder, bend at the elbow
+  const arm = (s, q) => {
+    const m = p => [p[0] * s, p[1], p[2]];
+    const upperArm = mul(chest, rotAbout(0, -(q ? q.swing : 0), m(sk.shoulder || ARM.shoulder)));
+    const forearm = mul(upperArm, rotAbout(0, -(q ? q.bend : 0), m(sk.elbow || ARM.elbow)));
+    return [upperArm, forearm, forearm];
+  };
+  bones.upper = { spine, chest, neck: chest, left: arm(1, pose.leftArm), right: arm(-1, pose.rightArm) };
   // Keep her standing on the floor: lift or lower everything so the lowest heel or toe touches it.
   let low = Infinity;
   const contacts = sk.shoe ? sk.shoe.contacts : sk.contacts;
@@ -141,6 +153,7 @@ export function poseBones(sk, pose, root = null) {
   bones.pelvis = mul(lift, P);
   for (const k of ['left', 'right']) bones[k] = bones[k].map(M => mul(lift, M));
   for (const k of ['spine', 'chest', 'neck']) bones.upper[k] = mul(lift, bones.upper[k]);
+  for (const k of ['left', 'right']) bones.upper[k] = bones.upper[k].map(M => mul(lift, M));
   bones.drop = -low;
   return bones;
 }
@@ -236,29 +249,56 @@ export function legCapsules(bones, sk) {
   return out;
 }
 
-export const restBones = () => ({ pelvis: IDENT, left: [IDENT, IDENT, IDENT, IDENT], right: [IDENT, IDENT, IDENT, IDENT], upper: { spine: IDENT, chest: IDENT, neck: IDENT }, drop: 0 });
+export const restBones = () => ({ pelvis: IDENT, left: [IDENT, IDENT, IDENT, IDENT], right: [IDENT, IDENT, IDENT, IDENT], upper: { spine: IDENT, chest: IDENT, neck: IDENT, left: [IDENT, IDENT, IDENT], right: [IDENT, IDENT, IDENT] }, drop: 0 });
 
-// Skin weights for a resting point of the upper body: [pelvis, spine, chest]. At the waist join
-// it's all pelvis, exactly as the lower body is there, so the two move together.
-export function upperWeightsAt(sk, x, y, z, out) {
-  const s = smoothstep(sk.cutY + 0.004, sk.cutY + 0.09, y), c = smoothstep(1.2, 1.31, y);
-  out[0] = 1 - s; out[1] = s * (1 - c); out[2] = s * c;
+// The arms as capsules (upper arm and forearm, each side), for the skirt to keep out of.
+export function armCapsules(bones, sk) {
+  const out = [];
+  for (const [s, b] of [[1, bones.upper.left], [-1, bones.upper.right]]) {
+    const m = p => [p[0] * s, p[1], p[2]];
+    const sh = apply(b[0], ...m(sk.shoulder)), el = apply(b[0], ...m(sk.elbow)), elF = apply(b[1], ...m(sk.elbow)), wr = apply(b[1], ...m(sk.wrist));
+    out.push([sh, el, ARM.upper.r[0], ARM.upper.r[1]], [elF, wr, ARM.fore.r[0], ARM.fore.r[1]]);
+  }
   return out;
 }
 
-export function createUpperDeformer(sk, rest) {
-  const n = rest.length / 3, W = new Float32Array(n * 3), w = [0, 0, 0];
-  for (let i = 0; i < n; i++) { upperWeightsAt(sk, rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2], w); W[i * 3] = w[0]; W[i * 3 + 1] = w[1]; W[i * 3 + 2] = w[2]; }
+// Skin weights for a resting point of the upper body: [pelvis, spine, chest, upper arm, forearm,
+// hand] and which side. At the waist join it's all pelvis, exactly as the lower body is there,
+// so the two move together. `arm` (0..1) says how much the point belongs to an arm.
+export const UPPER_WEIGHTS = 7;
+export function upperWeightsAt(sk, x, y, z, out, arm = 0) {
+  const s = smoothstep(sk.cutY + 0.004, sk.cutY + 0.09, y), c = smoothstep(1.2, 1.31, y);
+  const S = sk.shoulder || ARM.shoulder, E = sk.elbow || ARM.elbow, d = ARM.upperDir;
+  // near the top of the shoulder the skin goes with the chest; further down, with the arm
+  const a = arm * smoothstep(S[1] + 0.03, S[1] - 0.07, y);
+  const past = (Math.abs(x) - E[0]) * d[0] + (y - E[1]) * d[1] + (z - E[2]) * d[2];   // beyond the elbow
+  const fore = smoothstep(-0.025, 0.025, past);
+  out[0] = (1 - a) * (1 - s); out[1] = (1 - a) * s * (1 - c); out[2] = (1 - a) * s * c;
+  out[3] = a * (1 - fore); out[4] = a * fore; out[5] = 0;
+  out[6] = x >= 0 ? 1 : -1;
+  return out;
+}
+
+export function createUpperDeformer(sk, rest, armShare = null) {
+  const K = UPPER_WEIGHTS, n = rest.length / 3, W = new Float32Array(n * K), w = new Array(K);
+  for (let i = 0; i < n; i++) {
+    const x = rest[i * 3], y = rest[i * 3 + 1], z = rest[i * 3 + 2];
+    upperWeightsAt(sk, x, y, z, w, armShare ? armShare(x, y, z) : 0);
+    for (let k = 0; k < K; k++) W[i * K + k] = w[k];
+  }
   return {
     weights: W,
     deform(bones, src, dst, nSrc = null, nDst = null) {
-      const P = bones.pelvis, S = bones.upper.spine, C = bones.upper.chest;
+      const P = bones.pelvis, S = bones.upper.spine, C = bones.upper.chest, L = bones.upper.left, R = bones.upper.right;
       for (let i = 0; i < n; i++) {
-        const a = W[i * 3], b = W[i * 3 + 1], c = W[i * 3 + 2], x = src[i * 3], y = src[i * 3 + 1], z = src[i * 3 + 2];
+        const o = i * K, a = W[o], b = W[o + 1], c = W[o + 2], e = W[o + 3], f = W[o + 4], g = W[o + 5], side = W[o + 6] > 0 ? L : R;
+        const U = side[0], F = side[1], H = side[2], x = src[i * 3], y = src[i * 3 + 1], z = src[i * 3 + 2];
         for (let r = 0; r < 3; r++) {
           const q = r * 4;
-          const m0 = a * P[q] + b * S[q] + c * C[q], m1 = a * P[q + 1] + b * S[q + 1] + c * C[q + 1];
-          const m2 = a * P[q + 2] + b * S[q + 2] + c * C[q + 2], m3 = a * P[q + 3] + b * S[q + 3] + c * C[q + 3];
+          const m0 = a * P[q] + b * S[q] + c * C[q] + e * U[q] + f * F[q] + g * H[q];
+          const m1 = a * P[q + 1] + b * S[q + 1] + c * C[q + 1] + e * U[q + 1] + f * F[q + 1] + g * H[q + 1];
+          const m2 = a * P[q + 2] + b * S[q + 2] + c * C[q + 2] + e * U[q + 2] + f * F[q + 2] + g * H[q + 2];
+          const m3 = a * P[q + 3] + b * S[q + 3] + c * C[q + 3] + e * U[q + 3] + f * F[q + 3] + g * H[q + 3];
           dst[i * 3 + r] = m0 * x + m1 * y + m2 * z + m3;
           if (nSrc) nDst[i * 3 + r] = m0 * nSrc[i * 3] + m1 * nSrc[i * 3 + 1] + m2 * nSrc[i * 3 + 2];
         }

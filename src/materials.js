@@ -229,7 +229,7 @@ export function makeSkinMaterial(tone, { triplanar = false } = {}) {
         reflectedLight.directDiffuse += directLight.color * BRDF_Lambert( material.diffuseColor ) * ( vec3( dotNL ) + ( wrapNL - dotNL ) * uScatter );`,
       ),
     );
-    shadeUnderSkirt(shader);
+    if (!triplanar) shadeUnderSkirt(shader);        // (her upper body is never under the skirt)
     hideInShoes(shader);
     if (triplanar) triplanarSkin(shader, 1 / 0.06);
   };
