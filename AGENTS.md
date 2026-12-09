@@ -33,7 +33,7 @@ add-ons is optional: editing any file directly is fine too.
 
 ## Workflow
 
-1. **Start from fresh `main`:** `git checkout main && git pull`, then `git checkout -b <lane>/<topic>`.
+1. **Start from fresh `main`:** `git checkout main && git pull`, then `git checkout -b <your-name>/<topic>` (e.g. `claude/arms`, `gpt/bedroom`).
 2. **Keep each branch small:** one feature or fix. Merge it within a session; don't let branches live for days.
 3. **Before merging:** `git pull --rebase origin main`, then all three must pass:
    - `npm test` (unit tests)
