@@ -1,7 +1,7 @@
 // Fitting Room: wires the body, clothes, physics, camera and studio together.
 import * as THREE from 'three';
 import { readConfig } from './config.js';
-import { loadOutfit, saveOutfit, randomOutfit } from './outfit.js';
+import { loadOutfit, saveOutfit, randomOutfit, normalizeOutfit } from './outfit.js';
 import { buildBody } from './body.js';
 import { buildTights, stepTights, pinchTights, moveTightsPinch, releaseTights, setTightsRips, mendTights, liveIndices, tornShade, ladderShade } from './tights.js';
 import { buildBriefs } from './briefs.js';
@@ -13,6 +13,8 @@ import { createGestures } from './gestures.js';
 import { fixedSteps } from './loop.js';
 import { createStage } from './stage.js';
 import { createWardrobe } from './ui.js';
+import { createPluginHost, createEvents } from './plugins.js';
+import { plugins as simPlugins } from './sim/index.js';
 import {
   makeSkinMaterial, makeBriefsMaterial, makeBindingMaterial, makeTightsMaterial, makeSkirtMaterial, setTightsLook, setSkirtLook, underSkirt,
   makeShoeMaterials, setShoeColor,
@@ -273,18 +275,23 @@ function start() {
     }
     skin.color.set(look.skin.tone);
     saveOutfit(storage, look);
+    if (events) events.emit('outfit', look);
   }
+  let events = null;
   const wardrobe = createWardrobe(
     { tabs: $('tabs'), styles: $('styles'), extra: $('extra'), extraLabel: $('extraLabel'), swatches: $('swatches') },
     config, outfit, wear,
   );
-  $('walk').addEventListener('click', () => {
+  $('walk').addEventListener('click', () => setWalking(!state.walking));
+  function setWalking(on) {
+    if (on === state.walking) return;
     state.walking = !state.walking;
     $('walk').setAttribute('aria-pressed', String(state.walking));
     $('moves').hidden = !state.walking;
     canvas.parentElement.classList.toggle('walking', state.walking);
     if (state.walking && state.pacing) state.pace = createPace(rig.azimuth, PACE_HALF, 1.3, state.root);
-  });
+    if (events) events.emit('walk', state.walking);
+  }
   for (const b of $('moves').querySelectorAll('[data-gait]')) {
     b.setAttribute('aria-pressed', String(b.dataset.gait === state.gait));
     b.addEventListener('click', () => {
@@ -399,6 +406,39 @@ function start() {
   // Dress her in the saved look, now that everything wear() touches exists.
   wear(outfit);
 
+  // Add-ons (src/sim/): what they can see and do. Keep this small and stable; it's the
+  // contract between the two lanes (see AGENTS.md).
+  events = createEvents();
+  const game = {
+    THREE, scene: stage.scene, camera: stage.camera, config, body, skeleton, events,
+    time: () => state.time,
+    outfit: () => outfit,
+    dress(change) {                                  // change part of the look, e.g. { shoes: { style: 'Sneakers' } }
+      const next = normalizeOutfit({ ...outfit, ...change }, config);
+      wear(next); wardrobe.set(next);
+    },
+    her: {
+      where: () => ({ ...state.root }),              // where she stands and which way she faces
+      height: () => bones.drop || 0,                 // how much taller she is (heels)
+      walking: () => state.walking,
+      walk(on) { setWalking(!!on); },
+    },
+    ui: {
+      button(label, onClick, title = '') {           // a chip in the top bar
+        const b = document.createElement('button');
+        b.className = 'chip'; b.type = 'button'; b.textContent = label; if (title) b.title = title;
+        b.addEventListener('click', onClick);
+        canvas.parentElement.querySelector('.acts').appendChild(b);
+        return b;
+      },
+      overlay(el) { $('addons').appendChild(el); return el; },   // something shown over the studio
+    },
+  };
+  const addons = createPluginHost(game);
+  for (const p of simPlugins) addons.add(p);
+  addons.setup();
+  events.emit('outfit', outfit);
+
   let acc = 0, last = performance.now();
   function frame(now) {
     const dt = Math.min(0.25, (now - last) / 1000);
@@ -431,6 +471,7 @@ function start() {
       if (tightsMesh.visible) stepTights(tights, 1 / 60, body);
       if (pose || was > 0 || state.wasPlaced !== placed) state.poseDirty = true;
       state.wasPlaced = placed;
+      addons.step(1 / 60);
     }
     if (state.poseDirty) { showPose(pose); state.poseDirty = false; tights.renderDirty = false; }
     const shown = wearing();
@@ -463,6 +504,7 @@ function start() {
     rig.cutY = body.cutY + (bones.drop || 0);       // she stands taller in heels
     rig.apply(stage.camera, stage.aspect);
     stage.follow(stage.camera, state.root);
+    addons.frame(dt);
     stage.render();
     state.frameMs = state.frameMs * 0.9 + (performance.now() - t0) * 0.1;
     if (!state.ready) { state.ready = true; $('loading').hidden = true; }
@@ -481,6 +523,7 @@ function start() {
     tightsActive: () => !!tights.sim,
     walking: () => state.walkAmp,
     where: () => ({ ...state.root, gait: state.gait, pacing: state.pacing }),
+    addons: () => addons.list(),
     shoesOnly() { for (const m of stage.scene.children) if (m.isMesh && !(shoesOn && shoesOn.meshes.some(q => q.mesh === m)) && m.geometry.type !== 'CircleGeometry' && m.geometry.type !== 'PlaneGeometry') m.visible = false; },
     view(y, azimuth, distance, elevation) {          // for screenshots: point the camera
       rig.anim = null; rig.target.y = y; rig.azimuth = azimuth; rig.zoomed = true; rig.distance = distance;

@@ -113,6 +113,10 @@ button:focus-visible, canvas:focus-visible { outline: 2px solid var(--accent); o
 .views { position: absolute; right: 16px; bottom: 14px; display: flex; gap: 8px; }
 .moves { position: absolute; left: 12px; bottom: 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .moves[hidden] { display: none; }
+/* add-ons (src/sim/) put their panels here, under the title */
+.addons { position: absolute; top: 70px; left: 16px; display: flex; flex-direction: column; gap: 8px; max-width: calc(100% - 32px); pointer-events: none; }
+.addons > * { pointer-events: auto; }
+.addon-card { background: rgba(16, 28, 30, 0.72); color: #f3efe8; border-radius: 12px; padding: 8px 12px; font-size: 13px; }
 .moves .chip { min-height: 38px; padding: 0 13px; font-size: 13px; }
 .moves .gap { height: 4px; }
 .walking .hint { opacity: 0; }
@@ -148,6 +152,7 @@ button:focus-visible, canvas:focus-visible { outline: 2px solid var(--accent); o
         <button class="chip" id="random" type="button">Random</button>
       </div>
     </div>
+    <div class="addons" id="addons"></div>
     <div class="moves" id="moves" hidden role="group" aria-label="How she walks">
       <button class="chip" type="button" data-gait="Walk" aria-pressed="true">Walk</button>
       <button class="chip" type="button" data-gait="Stroll" aria-pressed="false">Stroll</button>

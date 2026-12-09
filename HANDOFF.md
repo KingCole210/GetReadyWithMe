@@ -190,3 +190,15 @@ breaking the page. Rebuild after editing (`npm run build`).
 - Stage 2 would be the upper body. Today the camera rig and the dress bodice stop at y = 1.10 m.
 - Easy wins: more underwear styles or colours (`briefsColor` in the EDIT ME block), more skirt
   lengths, more garments built on `buildSkirt`.
+
+## Add-ons and the two lanes
+
+Two agents work on this game at once; **read `AGENTS.md` first**. New systems (the life-sim
+side) are add-ons in `src/sim/`, built on `src/plugins.js`; they reach the game through the
+`game` object made in `main.js`, so they don't edit it. `src/sim/_template.js` is a starting
+point.
+
+## Life sim
+
+(The life-sim lane writes here.)
+

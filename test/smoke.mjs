@@ -149,6 +149,8 @@ async function interactionChecks(browser) {
   await waitSim(page, 1.5);
   check(walking === 1 && Number.isFinite(hemWalking) && await page.evaluate(() => window.__fittingRoom.walking()) === 0, 'she walks on the spot and stops again');
 
+  check(Array.isArray(await page.evaluate(() => window.__fittingRoom.addons())), 'the add-on host is running');
+
   // Shoes: each pair goes on, heels lift her, and she can walk in them.
   await page.click('[data-tab="shoes"]');
   const lifts = {};
