@@ -9,7 +9,12 @@ changes what, and how.
 | Lane | Who | Owns | Branches |
 |------|-----|------|----------|
 | **Life sim** | Claude | everything in `src/sim/`, plus the files that tie the game together: `src/main.js` `src/plugins.js` `src/config.js` `src/ui.js` `src/outfit.js` `src/stage.js` `src/camera.js` `src/gestures.js` `src/loop.js` `page/template.html` `build.mjs` | `claude/<topic>` |
-| **Body & clothes** | the other agent | small changes to her and her clothes: `src/body.js` `src/tights.js` `src/skirt.js` `src/cloth.js` `src/briefs.js` `src/shoes.js` `src/cut.js` `src/walk.js` `src/materials.js` `src/mathx.js`, and their tests | `model/<topic>` |
+| **Body & clothes** | the other agent | small changes to her clothes: `src/tights.js` `src/skirt.js` `src/cloth.js` `src/briefs.js` `src/shoes.js` `src/cut.js` `src/mathx.js`, and their tests | `model/<topic>` |
+
+**For now (until the full body is done):** Claude is building her upper body (see
+`docs/superpowers/plans/2026-12-09-full-body.md`), so `src/body.js`, `src/walk.js`,
+`src/materials.js` and everything in `src/upper/` are in Claude's lane. Don't edit them; write a
+request instead.
 
 **Only edit files in your own lane.** If you need something changed in the other lane, write
 it under *Requests* at the bottom of this file, in the same branch as your work, and carry on
