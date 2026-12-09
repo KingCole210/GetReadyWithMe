@@ -188,12 +188,8 @@ test('the hem profile gives the hem height all the way round, and follows a lift
   assert.ok(Math.abs(lifted[8] - out[8]) < 0.01, `left side ${out[8]} -> ${lifted[8]}`);
 });
 
-test('the short skirt ends above the crotch, so her briefs show below the hem', () => {
+test('the short skirt hangs cleanly, never inside her', () => {
   const s = hung({ length: readConfig().skirt.lengths.Short });
-  const last = (s.rows - 1) * s.columns;
-  let lowest = Infinity;
-  for (let j = 0; j < s.columns; j++) lowest = Math.min(lowest, s.cloth.x[(last + j) * 3 + 1]);
-  assert.ok(lowest > body.crotchY + 0.01, `hem ${lowest.toFixed(3)} m, crotch ${body.crotchY.toFixed(3)} m`);
   assert.ok(worstPenetration(s) < 0.002, `inside the body by ${worstPenetration(s)}`);
 });
 
@@ -267,4 +263,15 @@ test('walking across the room and turning round, the skirt goes with her and sta
   assert.ok(far < 0.3, `fabric ${far.toFixed(2)} m from her middle`);
   const hem = hemProfile(s, new Float32Array(16));
   assert.ok(hem.every(y => y > body.crotchY - 0.1 && y < s.waistY), 'hem measured round where she is now');
+});
+
+test('from the front, even the short skirt covers her briefs and the top of her tights', () => {
+  const cfg = readConfig({});
+  const panty = body.crotchY - 0.05;              // where the denser top of the tights ends, at the front
+  for (const [name, length] of Object.entries(cfg.skirt.lengths)) {
+    const s = hung({ length });
+    const hem = hemProfile(s, new Float32Array(16));
+    const front = hem[4];                            // the bin facing her front (angle +90°)
+    assert.ok(front < panty - 0.015, `${name}: front hem at ${front.toFixed(3)} m, tights' top ends at ${panty.toFixed(3)} m`);
+  }
 });
