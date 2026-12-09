@@ -1,5 +1,6 @@
 import { ARM } from './arm.js';
 import { handField } from './hand.js';
+import { headField } from './head.js';
 
 // Her upper body as a smooth shape: anatomical pieces blended together, in world metres (y up,
 // z forward, x to her left). Negative inside. The left side is modelled; the right mirrors it.
@@ -87,17 +88,15 @@ export function torsoField(body) {
     d = smin(d, capsule(ax, y, z, T.clavicle.a, T.clavicle.b, T.clavicle.r), 0.012);
     // the hollow down the spine
     d = smax(d, -capsule(x, y, z, [0, 1.12, -0.1], [0, 1.36, -0.095], 0.01), 0.012);
-    // neck stub (the head comes later)
-    const Nk = T.neck;
-    const neck = smax((Math.hypot(ax / Nk.a, (z - Nk.cz) / Nk.b) - 1) * Nk.b, Nk.from - y, 0.02);
-    d = smin(d, neck, 0.02);
+    // neck and head
+    if (y > 1.33 && ax < 0.105) d = smin(d, headField(x, y, z), 0.02);
     return d;
   }
 
   const torsoOnly = (x, y, z) => {
     const w = sstep(cut + 0.004, cut + T.waistTop, y);
     let d = w >= 1 ? torso(x, y, z) : w <= 0 ? waist(x, z) : waist(x, z) * (1 - w) + torso(x, y, z) * w;
-    return smax(smax(d, cut - 0.015 - y, 0.004), y - T.neck.top, 0.006);
+    return smax(d, cut - 0.015 - y, 0.004);
   };
   // how much a point belongs to an arm rather than the body (0..1), for skin weights
   armShareFns.set(body, (x, y, z) => {
@@ -112,7 +111,6 @@ export function torsoField(body) {
     const w = sstep(cut + 0.004, cut + T.waistTop, y);
     let d = w >= 1 ? torso(x, y, z) : w <= 0 ? waist(x, z) : waist(x, z) * (1 - w) + torso(x, y, z) * w;
     d = smax(d, cut - 0.015 - y, 0.004);                 // closed below the join
-    d = smax(d, y - T.neck.top, 0.006);                 // and at the top of the neck stub
     // the arms: blended into the shoulder and armpit, and just touching lower down
     const ax = Math.abs(x);
     if (ax < 0.1 || y > 1.45 || d < -0.06) return d;    // nowhere near an arm

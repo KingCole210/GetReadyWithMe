@@ -72,3 +72,12 @@ test('when she walks somewhere, the camera keeps her in view and her cut hidden'
     assert.ok(cutHidden(cam, rig.cutY, rig.cutRadius, 0.4, -0.3), `aspect ${aspect}`);
   }
 });
+
+test('when she is whole, the view goes from right above her to down near the floor looking up', () => {
+  const rig = createRig({ cutY: 10, cutRadius: 0.01, frameTop: 1.74, tilt: [-70, 80] }), cam = new PerspectiveCamera();
+  rig.orbit(0, 1e5); rig.apply(cam, 0.46);
+  assert.ok(rig.elevation > (75 * Math.PI) / 180, 'looks down from above');
+  rig.zoom(0.35); rig.orbit(0, -1e5); rig.apply(cam, 0.46);   // (closer in, to look up at her)
+  assert.ok(rig.elevation < (-20 * Math.PI) / 180, 'looks up from below');
+  assert.ok(cam.position.y >= 0.03, `camera stays above the floor (${cam.position.y.toFixed(3)})`);
+});

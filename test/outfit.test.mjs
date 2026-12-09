@@ -139,3 +139,10 @@ test('a top: always on, in one of its colours; outfits saved before tops existed
   const black = cfg.top.colors.find(c => c.name === 'Black').hex;
   assert.equal(normalizeOutfit({ top: { color: black } }, cfg).top.color, black);
 });
+
+test('a tiara she can wear or not; older saved outfits get the default', () => {
+  assert.equal(normalizeOutfit({}, cfg).tiara, cfg.start.tiara);
+  assert.equal(normalizeOutfit({ tiara: false }, cfg).tiara, false);
+  assert.equal(normalizeOutfit({ tiara: true }, cfg).tiara, true);
+  assert.equal(normalizeOutfit({ tiara: 'yes' }, cfg).tiara, cfg.start.tiara);
+});

@@ -9,6 +9,8 @@ import { buildShoes, shoeCovers } from './shoes.js';
 import { buildUpper } from './upper/index.js';
 import { armShare } from './upper/field.js';
 import { buildTop } from './top.js';
+import { eyeGeometry, makeEyeMaterial } from './upper/eyes.js';
+import { buildTiara, makeTiaraMaterials } from './tiara.js';
 import { createUpperDeformer, armCapsules, createSkeleton, walkPose, poseBones, createDeformer, legCapsules, uncarry, restBones, GAITS, strideTravel, createPace } from './walk.js';
 import { buildSkirt, stepSkirt, grabSkirt, moveSkirtGrab, releaseSkirt, hemProfile, skirtMiddle } from './skirt.js';
 import { createRig, cutHidden } from './camera.js';
@@ -108,6 +110,13 @@ function start() {
   const topTrim = new THREE.Mesh(geometry({ ...topCut.trim, uvs: null }), topTrimMat);
   topMesh.castShadow = topTrim.castShadow = true;
   stage.scene.add(upperMesh, topMesh, topTrim);
+  // her eyes, and the tiara
+  const eyeMat = makeEyeMaterial();
+  const eyes = [1, -1].map(s => new THREE.Mesh(eyeGeometry(s), eyeMat));
+  const tiaraGeo = buildTiara({ shape: upper.field }), tiaraMats = makeTiaraMaterials();
+  const tiara = [new THREE.Mesh(tiaraGeo.metal, tiaraMats.metal), new THREE.Mesh(tiaraGeo.gems, tiaraMats.gems)];
+  for (const m of [...eyes, ...tiara]) { m.geometry.computeBoundingSphere(); stage.scene.add(m); }
+  for (const m of tiara) m.castShadow = true;
 
   const tightsTop = 0.99 + (body.cutY - 1.1);
   const tights = buildTights(body, { stretchiness: config.tights.stretchiness, topY: tightsTop, lift: briefsCut.lift });
@@ -141,7 +150,7 @@ function start() {
     return { g, restP: Float32Array.from(pos.array), restN: Float32Array.from(nrm.array), def: createDeformer(skeleton, pos.array) };
   };
   const posables = [bodyMesh, briefs, binding, bodice].map(posable);
-  for (const mesh of [upperMesh, topMesh, topTrim]) {
+  for (const mesh of [upperMesh, topMesh, topTrim, ...eyes, ...tiara]) {
     const p = posable(mesh);
     p.def = createUpperDeformer(skeleton, p.restP, armShare(body));
     posables.push(p);
@@ -246,8 +255,9 @@ function start() {
   }
   const wearing = () => garment(outfit.bottom.style, outfit.bottom.length) || { cloth: null, mesh: null };
 
-  const NECK_TOP = 1.47 + (body.cutY - 1.1);       // until her head is built, the camera keeps the neck's end out of view
-  const rig = createRig({ cutY: NECK_TOP, cutRadius: 0.075, frameTop: NECK_TOP + 0.04 });
+  // she's whole now: nothing to keep out of view (a "cut" far above her), and the view fits all of her
+  const NO_CUT = 10;
+  const rig = createRig({ cutY: NO_CUT, cutRadius: 0.01, frameTop: 1.74 + (body.cutY - 1.1), tilt: [-70, 85] });
   const PACE_HALF = config.walk.pace;
   const state = {
     wind: false, time: 0, frameMs: 0, ready: false, grab: null, pinchRest: null,
@@ -300,6 +310,7 @@ function start() {
     skin.color.set(look.skin.tone);
     skinUpper.color.set(look.skin.tone);
     topMat.color.set(look.top.color); topTrimMat.color.set(look.top.color);
+    for (const m of tiara) m.visible = look.tiara;
     saveOutfit(storage, look);
     if (events) events.emit('outfit', look);
   }
@@ -527,7 +538,7 @@ function start() {
     stage.resize();
     rig.update(dt);
     rig.follow(state.root.x, state.root.z);
-    rig.cutY = NECK_TOP + (bones.drop || 0);        // she stands taller in heels
+    rig.cutY = NO_CUT;
     rig.apply(stage.camera, stage.aspect);
     stage.follow(stage.camera, state.root);
     addons.frame(dt);
@@ -550,7 +561,7 @@ function start() {
     walking: () => state.walkAmp,
     where: () => ({ ...state.root, gait: state.gait, pacing: state.pacing }),
     addons: () => addons.list(),
-    upper: () => ({ triangles: upper.indices.length / 3, top: topMesh.visible, color: outfit.top.color }),
+    upper: () => ({ triangles: upper.indices.length / 3, top: topMesh.visible, color: outfit.top.color, tiara: tiara[0].visible, eyes: eyes.length }),
     shoesOnly() { for (const m of stage.scene.children) if (m.isMesh && !(shoesOn && shoesOn.meshes.some(q => q.mesh === m)) && m.geometry.type !== 'CircleGeometry' && m.geometry.type !== 'PlaneGeometry') m.visible = false; },
     view(y, azimuth, distance, elevation) {          // for screenshots: point the camera
       rig.anim = null; rig.target.y = y; rig.azimuth = azimuth; rig.zoomed = true; rig.distance = distance;

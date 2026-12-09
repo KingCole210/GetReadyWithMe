@@ -45,6 +45,7 @@ export function normalizeOutfit(raw, config) {
     skin: { tone: pick(config.skinTones, skin.tone, config.skinTones[0]) },
     shoes: shoesOf(shoe || start.shoes || {}, config),
     top: { color: topColor(r.top, start.top, config) },
+    tiara: typeof r.tiara === 'boolean' ? r.tiara : start.tiara !== false,
   };
 }
 function topColor(t, start, config) {
@@ -94,6 +95,7 @@ export function randomOutfit(config, rand = Math.random) {
     },
     skin: { tone: any(config.skinTones) },
     top: { color: any(config.top.colors).hex },
+    tiara: rand() < 0.5,
     shoes: (() => { const style = any(SHOE_CHOICES); const list = config.shoes[style]; return { style, color: list ? any(list).hex : null }; })(),
   }, config);
 }

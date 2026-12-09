@@ -5,13 +5,21 @@ import { surfaceNets, fieldNormals, clipBelow, zipLoops } from './contour.js';
 import { torsoField, TORSO } from './field.js';
 import { ARM } from './arm.js';
 import { handBox, nailLocal, toHand } from './hand.js';
+import { HEAD } from './head.js';
 
-const QUALITY = { high: { h: 0.0042, hand: 0.0019 }, low: { h: 0.0065, hand: 0.003 } };
+const QUALITY = { high: { h: 0.0052, hand: 0.0028, head: 0.0021 }, low: { h: 0.008, hand: 0.004, head: 0.0034 } };
 
 export function buildUpper(body, { quality = 'high' } = {}) {
   const Q = QUALITY[quality] || QUALITY.high, cut = body.cutY;
   const dist = torsoField(body);
-  let mesh = surfaceNets(dist, { min: [-0.32, ARM.wrist[1] - 0.04, -0.14], max: [0.32, TORSO.neck.top + 0.02, 0.16], h: Q.h });
+  const C = HEAD.neckCut, tiltLen = Math.hypot(1, C.tilt);
+  let mesh = surfaceNets(dist, { min: [-0.32, ARM.wrist[1] - 0.04, -0.14], max: [0.32, C.y + 0.14 * C.tilt + 0.03, 0.16], h: Q.h });
+  // the head gets its own finer skin, zipped on round the neck
+  const neckGap = Math.max(Q.h, Q.head) * 0.55;
+  const neckCut = clipBelow(mesh, -C.y + neckGap * tiltLen, [0, -1, -C.tilt], (x, y) => Math.abs(x) < 0.12 && y > 1.36);
+  if (neckCut.loops.length !== 1) throw new Error(`upper body: expected one edge round the neck, found ${neckCut.loops.length}`);
+  mesh = neckCut.mesh;
+  const neckLoop = neckCut.loops[0];
 
   // the hands get their own finer skin, zipped on at each wrist
   const gap = Math.max(Q.h, Q.hand) * 0.55;
@@ -24,14 +32,14 @@ export function buildUpper(body, { quality = 'high' } = {}) {
     const near = (x, y, z) => Math.hypot(x - w.W[0], y - w.W[1], z - w.W[2]) < 0.25;
     const r = clipBelow(mesh, -w.at + gap, [-w.d[0], -w.d[1], -w.d[2]], near);
     if (r.loops.length !== 1) throw new Error(`upper body: expected one edge at the wrist, found ${r.loops.length}`);
-    for (const l of armLoops) for (let i = 0; i < l.length; i++) l[i] = r.mesh.remap[l[i]];
+    for (const l of [...armLoops, neckLoop]) for (let i = 0; i < l.length; i++) l[i] = r.mesh.remap[l[i]];
     armLoops.push(r.loops[0]);
     mesh = r.mesh;
   }
   const join = cut + Math.max(0.006, Q.h * 1.3);
   const waistCut = clipBelow(mesh, join, [0, 1, 0], (x, y) => Math.abs(x) < 0.15 || y > cut + 0.05);
   if (waistCut.loops.length !== 1) throw new Error(`upper body: expected one edge at the waist, found ${waistCut.loops.length}`);
-  for (const l of armLoops) for (let i = 0; i < l.length; i++) l[i] = waistCut.mesh.remap[l[i]];
+  for (const l of [...armLoops, neckLoop]) for (let i = 0; i < l.length; i++) l[i] = waistCut.mesh.remap[l[i]];
   mesh = waistCut.mesh;
   const waistLoop = waistCut.loops[0];
 
@@ -50,6 +58,15 @@ export function buildUpper(body, { quality = 'high' } = {}) {
     handVerts.push([count, count + r.mesh.positions.length / 3]);
     count += r.mesh.positions.length / 3;
   }
+  // the head
+  const hm = surfaceNets(dist, { min: [-0.088, 1.39, -0.112], max: [0.088, HEAD.crown + 0.01, 0.128], h: Q.head });
+  const headCut = clipBelow(hm, C.y + neckGap * tiltLen, [0, 1, C.tilt]);
+  if (headCut.loops.length !== 1) throw new Error(`upper body: expected one edge at the base of the head, found ${headCut.loops.length}`);
+  pos.push(Array.from(headCut.mesh.positions));
+  idx.push(Array.from(headCut.mesh.indices, v => v + count));
+  zips.push([neckLoop, headCut.loops[0].map(v => v + count)]);
+  const headVerts = [count, count + headCut.mesh.positions.length / 3];
+  count += headCut.mesh.positions.length / 3;
   const skin = Float32Array.from(pos.flat());
   const normals = fieldNormals(dist, skin, 1e-4);
 
@@ -75,12 +92,13 @@ export function buildUpper(body, { quality = 'high' } = {}) {
   return {
     positions, normals: nrm, indices: Uint32Array.from(all), nail,
     seam: { lower, upper: Int32Array.from(waistLoop) },
-    wristSeams: zips.map(([a, b]) => ({ arm: Int32Array.from(a), hand: Int32Array.from(b) })),
-    handVerts,
+    wristSeams: zips.slice(0, 2).map(([a, b]) => ({ arm: Int32Array.from(a), hand: Int32Array.from(b) })),
+    neckSeam: { body: Int32Array.from(zips[2][0]), head: Int32Array.from(zips[2][1]) },
+    handVerts, headVerts,
     field: dist,
     landmarks: {
       shoulder: TORSO.shoulder.slice(), elbow: ARM.elbow.slice(), wrist: ARM.wrist.slice(),
-      neckBase: [0, TORSO.neck.from + 0.06, TORSO.neck.cz],
+      neckBase: [0, 1.43, -0.004], eye: [HEAD.eye.x, HEAD.eye.y, HEAD.eye.z], crown: HEAD.crown, chin: HEAD.chin,
       underbust: TORSO.breast.c[1] + TORSO.breast.lift - TORSO.breast.r[1] - 0.006, bust: TORSO.breast.c[1] + TORSO.breast.lift, waist: cut,
     },
   };

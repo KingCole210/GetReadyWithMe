@@ -78,6 +78,7 @@ export function createWardrobe(els, config, outfit, onChange) {
         }
       }
     } else if (tab === 'top') {
+      for (const [label, on] of [['Tiara', true], ['No tiara', false]]) styles.push(button('opt', label, look.tiara === on, () => change({ tiara: on }), { 'data-tiara': String(on) }));
       for (const c of config.top.colors) {
         const b = button('sw', '', look.top.color === c.hex, () => change({ top: { color: c.hex } }), { 'aria-label': c.name, title: c.name });
         b.style.background = c.hex;

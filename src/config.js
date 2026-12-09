@@ -66,6 +66,7 @@ export const DEFAULTS = {
     skin: { tone: '#f1d2c0' },
     shoes: { style: 'Heels', color: '#111113' },
     top: { color: '#f2efe9' },
+    tiara: true,
   },
 };
 
@@ -148,6 +149,6 @@ export function readConfig(raw) {
   };
   const s = isObj(r.start) ? r.start : {};
   const part = key => ({ ...D.start[key], ...(isObj(s[key]) ? s[key] : {}) });
-  config.start = normalizeOutfit({ legwear: part('legwear'), bottom: part('bottom'), skin: part('skin'), shoes: part('shoes'), top: part('top') }, config);
+  config.start = normalizeOutfit({ legwear: part('legwear'), bottom: part('bottom'), skin: part('skin'), shoes: part('shoes'), top: part('top'), tiara: typeof s.tiara === 'boolean' ? s.tiara : D.start.tiara }, config);
   return config;
 }

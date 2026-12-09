@@ -85,7 +85,7 @@ test('one closed skin: the only open edges are the waist (joined to the legs) an
 });
 
 test('fits the phone: triangle budget and build time', () => {
-  assert.ok(up.indices.length / 3 <= 170000, `high ${up.indices.length / 3} triangles`);
+  assert.ok(up.indices.length / 3 <= 175000, `high ${up.indices.length / 3} triangles`);
   assert.ok(upLow.indices.length / 3 <= 75000, `low ${upLow.indices.length / 3} triangles`);
   // (the game keeps what it builds, so this is only the first visit's wait)
   assert.ok(lowMs < 2500, `low build ${lowMs.toFixed(0)} ms`);
@@ -132,4 +132,21 @@ test('her hands: in proportion, five fingers, and joined at the wrist with match
   const d = up.field;
   const fr = HAND.FINGERS.map(f => f.base[0]);
   void fr;
+});
+
+test('her head: in proportion, closed, joined at the neck with matching shading', () => {
+  let top = -Infinity, chinLow = Infinity;
+  const [a, b] = up.headVerts;
+  for (let v = a; v < b; v++) {
+    const y = up.positions[v * 3 + 1], z = up.positions[v * 3 + 2];
+    top = Math.max(top, y);
+    if (z > 0.06) chinLow = Math.min(chinLow, y);
+  }
+  assert.ok(Math.abs(top - 1.68) < 0.01, `crown at ${top.toFixed(3)} m`);
+  assert.ok(Math.abs(chinLow - 1.455) < 0.012, `chin at ${chinLow.toFixed(3)} m`);
+  for (const v of up.neckSeam.body) {
+    let best = -1;
+    for (const w of up.neckSeam.head) best = Math.max(best, up.normals[v * 3] * up.normals[w * 3] + up.normals[v * 3 + 1] * up.normals[w * 3 + 1] + up.normals[v * 3 + 2] * up.normals[w * 3 + 2]);
+    assert.ok(best > 0.95, `neck shading jumps: ${best.toFixed(3)}`);
+  }
 });

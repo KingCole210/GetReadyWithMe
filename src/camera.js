@@ -24,7 +24,9 @@ export function cutHidden(camera, cutY, cutRadius, cx = 0, cz = 0) {
 }
 
 // `frameTop`: how tall the framed part of her is (the legs alone: 1.14).
-export function createRig({ cutY = 1.10, cutRadius = 0.2, frameTop = 1.14 } = {}) {
+// `tilt`: how far the view can tip, in degrees [down from below, down from above].
+export function createRig({ cutY = 1.10, cutRadius = 0.2, frameTop = 1.14, tilt = null } = {}) {
+  const tMin = tilt ? deg(tilt[0]) : ELEV_MIN, tMax = tilt ? deg(tilt[1]) : ELEV_MAX;
   const homeTarget = [HOME_TARGET[0], frameTop * (HOME_TARGET[1] / 1.14), HOME_TARGET[2]];
   const rig = {
     cutY, cutRadius, frameTop,
@@ -39,7 +41,7 @@ export function createRig({ cutY = 1.10, cutRadius = 0.2, frameTop = 1.14 } = {}
     orbit(dx, dy) {
       this.anim = null;
       this.azimuth -= dx * 0.008;
-      this.elevation = clamp(this.elevation + dy * 0.006, ELEV_MIN, ELEV_MAX);
+      this.elevation = clamp(this.elevation + dy * 0.006, tMin, tMax);
     },
     zoom(f) {
       if (!(f > 0)) return;
@@ -81,8 +83,10 @@ export function createRig({ cutY = 1.10, cutRadius = 0.2, frameTop = 1.14 } = {}
       this.home = homeDistance(aspect, this.frameTop);
       this.maxDistance = this.home * 1.3;
       if (!this.zoomed && !this.anim) this.distance = this.home;
-      this.elevation = clamp(this.elevation, ELEV_MIN, ELEV_MAX);
       this.distance = clamp(this.distance, MIN_DIST, this.maxDistance);
+      // never below the floor: looking up, the camera stops just above it
+      const lowest = Math.asin(clamp((0.04 - this.target.y) / this.distance, -1, 1));
+      this.elevation = clamp(this.elevation, Math.max(tMin, lowest), tMax);
       const place = (drop, dist) => {
         const ce = Math.cos(this.elevation);
         const tx = this.target.x + this.track.x, tz = this.target.z + this.track.z;

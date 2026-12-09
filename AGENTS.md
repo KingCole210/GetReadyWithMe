@@ -53,4 +53,9 @@ it, so the other agent's finished work isn't lost.
 
 - The game's look and behaviour are the human's call: when unsure, ask them, not the other agent.
 - In progress (Claude): her full upper body (torso, top, arms, hands, head, face, hair), on the
-  branch `claude/full-body`. See `docs/superpowers/plans/2026-12-09-full-body.md`.
+  branch `claude/full-body`. See `docs/superpowers/plans/2026-12-09-full-body.md`. Torso, tank
+  top, arms and hands are done; the head is a first pass (one check fails: shading at the neck
+  join), plus eyes, a tiara and a camera that tips over and under her.
+- Next, from the human: finish the face and hair; fix the ankles; toenail polish and an animation
+  of her painting her toes (with options like talking on the phone at the same time); then the
+  game itself: you haunt her, and can interfere in her life for better or worse.
