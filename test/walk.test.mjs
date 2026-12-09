@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildBody } from '../src/body.js';
-import { createSkeleton, walkPose, poseBones, createDeformer, restBones, legCapsules, carry, uncarry, GAITS, strideTravel, createPace } from '../src/walk.js';
+import { createSkeleton, walkPose, poseBones, createDeformer, restBones, legCapsules, carry, uncarry, GAITS, strideTravel, createPace, heelStance } from '../src/walk.js';
 
 const body = buildBody({}, { segments: 64, ringStep: 0.01 });
 const sk = createSkeleton(body);
@@ -108,4 +108,47 @@ test('there is a thigh and a shin capsule for each leg, and they follow the stri
   const a = legCapsules(poseBones(sk, walkPose(0.25)), sk), b = legCapsules(poseBones(sk, walkPose(0.75)), sk);
   assert.equal(a.length, 4);
   assert.ok(a[0][1][2] - b[0][1][2] > 0.08, 'the left knee moves forward and back');
+});
+
+// ---- toes and shoes ----
+const still = () => { const q = walkPose(0); for (const l of [q.left, q.right]) { l.hip = l.knee = l.ankle = l.cross = 0; l.toe = 0; } q.pelvis.roll = q.pelvis.yaw = 0; return q; };
+const at = (M, p, s = 1) => [0, 1, 2].map(r => M[4 * r] * p[0] * s + M[4 * r + 1] * p[1] + M[4 * r + 2] * p[2] + M[4 * r + 3]);
+
+test('the toes bend at the ball of the foot; the heel stays put', () => {
+  const q = still(); q.left.toe = 0.6;
+  const b = poseBones(sk, q), r = poseBones(sk, still());
+  const tip = at(b.left[3], sk.toe), tip0 = at(r.left[3], sk.toe);
+  assert.ok(tip[1] - tip0[1] > 0.02, `toe tip rose ${((tip[1] - tip0[1]) * 100).toFixed(1)} cm`);
+  assert.ok(Math.abs(at(b.left[2], sk.heel)[1] - at(r.left[2], sk.heel)[1]) < 1e-9);
+  // the skin follows: a point at the tip of the big toe rises, one at the back of the heel doesn't
+  const out = new Float32Array(body.positions.length);
+  createDeformer(sk, body.positions).deform(b, body.positions, out);
+  let toeRise = 0, heelMove = 0;
+  for (let i = 0; i < body.positions.length / 3; i++) {
+    const x = body.positions[i * 3], y = body.positions[i * 3 + 1], z = body.positions[i * 3 + 2];
+    if (x < 0 || y > 0.03) continue;
+    if (z > sk.toe[2] - 0.02) toeRise = Math.max(toeRise, out[i * 3 + 1] - y);
+    if (z < sk.heel[2] + 0.01) heelMove = Math.max(heelMove, Math.abs(out[i * 3 + 1] - y));
+  }
+  assert.ok(toeRise > 0.015 && heelMove < 1e-6, `toe ${toeRise}, heel ${heelMove}`);
+});
+
+test('in heels she stands on the balls of her feet with the heel lifted, toes flat on the floor', () => {
+  const H = 0.08;
+  const shoe = heelStance(sk, { heel: H, sole: 0.004 });
+  const was = sk.shoe; sk.shoe = shoe;
+  try {
+    const b = poseBones(sk, still());
+    const heelTip = at(b.left[2], shoe.heelTip), ball = at(b.left[3], shoe.ball), tip = at(b.left[3], shoe.toeTip);
+    assert.ok(Math.abs(heelTip[1]) < 0.002 && Math.abs(ball[1]) < 0.002 && Math.abs(tip[1]) < 0.004,
+      `heel tip ${heelTip[1].toFixed(4)}, ball ${ball[1].toFixed(4)}, toe ${tip[1].toFixed(4)}`);
+    const heelBone = at(b.left[2], [sk.heel[0], 0, sk.heel[2]]);   // the bottom of her heel
+    assert.ok(heelBone[1] > H - 0.01, `heel ${heelBone[1].toFixed(3)} m up`);
+    assert.ok(b.drop > H * 0.4, `she stands ${(b.drop * 100).toFixed(1)} cm taller`);
+    // and walking in them, the foot on the ground still stays put
+    for (const gait of Object.keys(GAITS)) {
+      const st = strideTravel(sk, gait);
+      assert.ok(st.speed > 0.3 && st.speed < 2, `${gait} in heels ${st.speed.toFixed(2)} m/s`);
+    }
+  } finally { sk.shoe = was; }
 });

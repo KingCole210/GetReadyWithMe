@@ -196,7 +196,9 @@ export function buildBody(shape = {}, { segments = 64, ringStep = 0.01 } = {}) {
   // coordinates: heel, midfoot with a raised inner arch, five toes, ankle bones and Achilles
   // tendon, smoothly joined to the leg's own cross-sections above the ankle.
   const cosT = Math.cos(TOE_OUT), sinT = Math.sin(TOE_OUT), zLast = MIDFOOT.z[MIDFOOT.z.length - 1];
-  function footField(x, y, z) {
+  // `shape` (for shoes) can replace the toes with another shape (`toes(fx, y, fz)`, a distance)
+  // and leave the arch filled (`arch: false`).
+  function footField(x, y, z, shape = null) {
     const qx = x - ax, qz = z - az;
     const fx = qx * cosT - qz * sinT, fz = qx * sinT + qz * cosT;     // the foot's own frame
     const zc = clamp(fz, MIDFOOT.z[0], zLast);
@@ -209,9 +211,10 @@ export function buildBody(shape = {}, { segments = 64, ringStep = 0.01 } = {}) {
     d = smax(smax(d, MIDFOOT.z[0] - fz, 0.02), fz - ballEnd, 0.015);
     d = smin(d, ellipsoid(fx, y, fz, HEEL), 0.012);
     let toes = Infinity;
-    for (const [a, b, r] of TOES) toes = smin(toes, capsule(fx, y, fz, a, b, r), 0.009);
-    d = smin(d, toes, 0.008);
-    d = smax(d, -ellipsoid(fx, y, fz, ARCH), 0.008);
+    if (shape && shape.toes) toes = shape.toes(fx, y, fz);
+    else for (const [a, b, r] of TOES) toes = smin(toes, capsule(fx, y, fz, a, b, r), 0.009);
+    d = smin(d, toes, shape && shape.toes ? 0.012 : 0.008);
+    if (!shape || shape.arch !== false) d = smax(d, -ellipsoid(fx, y, fz, ARCH), 0.008);
     if (y > 0.035) {                                                   // the leg above
       const [cx, cz, rO, rI, rF, rB] = legSection(toTable(Math.max(y, ANKLE)));
       const dx = x - cx, dz = z - cz;
@@ -224,8 +227,8 @@ export function buildBody(shape = {}, { segments = 64, ringStep = 0.01 } = {}) {
     return smax(d, -y, 0.007);                                         // the floor
   }
   // Furthest point along a ray from inside the foot that is still inside it.
-  function castOut(ox, oy, oz, dx, dy, dz, rmax = 0.085) {
-    const f = r => footField(ox + dx * r, oy + dy * r, oz + dz * r);
+  function castOut(ox, oy, oz, dx, dy, dz, rmax = 0.085, shape = null) {
+    const f = r => footField(ox + dx * r, oy + dy * r, oz + dz * r, shape);
     let r = rmax;
     while (r > 0 && f(r) > 0) r -= 0.002;
     if (r <= 0) return 0;
@@ -254,6 +257,11 @@ export function buildBody(shape = {}, { segments = 64, ringStep = 0.01 } = {}) {
   for (let i = 1; i < runPts.length; i++) runLen.push(runLen[i - 1] + Math.hypot(...runPts[i].map((v, c) => v - runPts[i - 1][c])));
   const footLen = arcLen + runLen[runLen.length - 1];
   function footFrame(d) {
+    if (d > footLen) {                                   // past the toe tip (a shoe's toe): straight on
+      const e = footFrame(footLen), back = footFrame(footLen - 0.004);
+      const t = e.p.map((v, c) => (c === 1 ? 0 : v - back.p[c])), tl = Math.hypot(...t);   // level
+      return { p: e.p.map((v, c) => v + (t[c] / tl) * (d - footLen)), t: t.map(v => v / tl) };
+    }
     if (d <= arcLen) {
       const al = d / FOOT_BEND;
       return { p: [0, -FOOT_BEND * Math.sin(al), FOOT_BEND - FOOT_BEND * Math.cos(al)], t: [0, -Math.cos(al), Math.sin(al)] };
@@ -279,30 +287,42 @@ export function buildBody(shape = {}, { segments = 64, ringStep = 0.01 } = {}) {
 
   const R = H + Mf;            // rings per leg
   const ringCount = 2 * R;
-  const pos = new Float32Array(ringCount * N * 3);
   const pelvisRing = new Uint8Array(R);
 
-  // Left leg rings; below SDF_TOP each point is cast out from the ring's centre onto the
+  // The ring positions, cast onto the foot field (or a shoe's version of it, `shape`, whose toe
+  // can run `reach` past hers). Left leg rings; below SDF_TOP each point is cast out from the
+  // ring's centre onto the
   // foot-and-ankle field, through where the table would put it.
+  function castRings(shape = null, reach = 0) {
+  const pos = new Float32Array(ringCount * N * 3);
   for (let r = 0; r < H; r++) {
     const y = ys[r], { ring, pelvis } = horizontalRing(y);
-    pelvisRing[r] = pelvis ? 1 : 0;
+    if (!shape) pelvisRing[r] = pelvis ? 1 : 0;
     const fit = !pelvis && y < SDF_TOP, [cx, cz] = fit ? legSection(toTable(y)) : [0, 0];
     for (let k = 0; k < N; k++) {
       const i = (r * N + k) * 3;
       let px = ring[k * 2], pz = ring[k * 2 + 1];
       if (fit) {                                         // eases into the table rings just below SDF_TOP
         const dx = px - cx, dz = pz - cz, l = Math.hypot(dx, dz) || 1;
-        const rr = lerp(castOut(cx, y, cz, dx / l, 0, dz / l), l, smoothstep(SDF_TOP - 0.035, SDF_TOP, y));
+        const rr = lerp(castOut(cx, y, cz, dx / l, 0, dz / l, 0.085, shape), l, smoothstep(SDF_TOP - 0.035, SDF_TOP, y));
         px = cx + (dx / l) * rr; pz = cz + (dz / l) * rr;
       }
       pos[i] = px; pos[i + 1] = y; pos[i + 2] = pz;
     }
   }
   for (let j = 1; j <= Mf; j++) {
-    const r = H + j - 1, d = ds[j - 1];
+    const r = H + j - 1, d0 = ds[j - 1];
+    // a longer toe stretches the rings over the toes out to its tip
+    const d = reach > 0 && d0 > fineFrom ? fineFrom + ((d0 - fineFrom) * (footLen + reach - fineFrom)) / (footLen - fineFrom) : d0;
     const { p, t } = footFrame(d);
     const turn = TOE_OUT * smoothstep(0, 0.06, d), cosO = Math.cos(turn), sinO = Math.sin(turn);
+    // a shoe's toe is cast from a point inside the toe box instead, so its front is one smooth dome
+    const dEnd = footLen + reach, nearTip = shape && d > dEnd - 0.035;
+    let C = null;
+    if (nearTip) {
+      const c = footFrame(dEnd - 0.035), tc = TOE_OUT;
+      C = [ax + c.p[0] * Math.cos(tc) + c.p[2] * Math.sin(tc), ANKLE + c.p[1] + 0.004, az - c.p[0] * Math.sin(tc) + c.p[2] * Math.cos(tc)];
+    }
     // Ring frame: `side` is the outward x axis made square to the path, `up` = t x side.
     const sx0 = 1 - t[0] * t[0], sl = Math.hypot(sx0, -t[0] * t[1], -t[0] * t[2]);
     const side = [sx0 / sl, (-t[0] * t[1]) / sl, (-t[0] * t[2]) / sl];
@@ -310,12 +330,27 @@ export function buildBody(shape = {}, { segments = 64, ringStep = 0.01 } = {}) {
     const ox = ax + p[0] * cosO + p[2] * sinO, oy = ANKLE + p[1], oz = az - p[0] * sinO + p[2] * cosO;
     for (let k = 0; k < N; k++) {
       const i = (r * N + k) * 3;
-      if (j === Mf) { pos[i] = ox; pos[i + 1] = oy; pos[i + 2] = oz; continue; }   // the tip closes to a point
+      if (j === Mf) {                                   // the tip closes to a point
+        if (shape) {
+          const tx = t[0] * cosO + t[2] * sinO, tz = -t[0] * sinO + t[2] * cosO, tl = Math.hypot(tx, tz) || 1;
+          const rr = castOut(C[0], C[1], C[2], tx / tl, 0, tz / tl, 0.085, shape);
+          pos[i] = C[0] + (tx / tl) * rr; pos[i + 1] = C[1]; pos[i + 2] = C[2] + (tz / tl) * rr;
+        } else { pos[i] = ox; pos[i + 1] = oy; pos[i + 2] = oz; }
+        continue;
+      }
       const phi = legAngle(k, N, No), c = Math.cos(phi), s = Math.sin(phi);
       const lx = c * side[0] + s * up[0], ly = c * side[1] + s * up[1], lz = c * side[2] + s * up[2];
       const dx = lx * cosO + lz * sinO, dz = -lx * sinO + lz * cosO;
-      const rr = castOut(ox, oy, oz, dx, ly, dz);
+      const rr = castOut(ox, oy, oz, dx, ly, dz, 0.085, shape);
       pos[i] = ox + dx * rr; pos[i + 1] = oy + ly * rr; pos[i + 2] = oz + dz * rr;
+      if (nearTip) {                                     // rays fanning from straight out to straight ahead
+        const th = (Math.PI / 2) * Math.min(1, (dEnd - d) / 0.035), ct = Math.cos(th), st = Math.sin(th);
+        const tx = t[0] * cosO + t[2] * sinO, tz = -t[0] * sinO + t[2] * cosO;
+        let vx = tx * ct + dx * st, vy = t[1] * ct + ly * st, vz = tz * ct + dz * st;
+        const vl = Math.hypot(vx, vy, vz) || 1; vx /= vl; vy /= vl; vz /= vl;
+        const r2 = castOut(C[0], C[1], C[2], vx, vy, vz, 0.085, shape);
+        pos[i] = C[0] + vx * r2; pos[i + 1] = C[1] + vy * r2; pos[i + 2] = C[2] + vz * r2;
+      }
     }
   }
   // Right leg mirrors the left.
@@ -323,6 +358,9 @@ export function buildBody(shape = {}, { segments = 64, ringStep = 0.01 } = {}) {
   for (let i = 0; i < half; i += 3) {
     pos[half + i] = -pos[i]; pos[half + i + 1] = pos[i + 1]; pos[half + i + 2] = pos[i + 2];
   }
+  return pos;
+  }
+  const pos = castRings();
 
   // Triangles (closed topology). Faces lying wholly on the midline are hidden inner walls.
   const isMid = v => Math.abs(pos[v * 3]) < 1e-9;
@@ -444,6 +482,27 @@ export function buildBody(shape = {}, { segments = 64, ringStep = 0.01 } = {}) {
     cutY,
     crotchY,
     ringStep: (cutY - ANKLE) / (H - 1),
+    // The same skin with the feet recast onto a shoe's version of the foot (`shape`: see
+    // footField; `reach`: how far its toe runs past hers): render-layout positions and normals,
+    // for cutting shoes from.
+    castShoe(shape, reach = 0) {
+      const p = castRings(shape, reach), n = new Float32Array(p.length);
+      for (let t = 0; t < indices.length; t += 3) {
+        const a = indices[t] * 3, b = indices[t + 1] * 3, c = indices[t + 2] * 3;
+        const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+        const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        for (const v of [a, b, c]) { n[v] += nx; n[v + 1] += ny; n[v + 2] += nz; }
+      }
+      const positions = new Float32Array(rPos.length), normals = new Float32Array(rPos.length);
+      for (let rv = 0; rv < toRender.length; rv++) {
+        const c = toRender[rv], l = Math.hypot(n[c * 3], n[c * 3 + 1], n[c * 3 + 2]) || 1;
+        for (let k = 0; k < 3; k++) { positions[rv * 3 + k] = p[c * 3 + k]; normals[rv * 3 + k] = n[c * 3 + k] / l; }
+      }
+      return { positions, normals };
+    },
+    // the foot model, for the skeleton's toe joint and for shoes (left foot; the right mirrors in x)
+    foot: { ax, az, turn: TOE_OUT, toes: TOES, ballLine: BALL_LINE, heel: HEEL, toeTip: TOE_TIP, mid: MIDFOOT },
     landmarks: {
       cut: cutY, navel: toWorld(1.02), briefsTop: toWorld(0.93), hip: toWorld(0.87), crotch: crotchY,
       knee: toWorld(0.48), calf: toWorld(0.36), ankle: ANKLE, sole: SOLE, ankleX: ax,

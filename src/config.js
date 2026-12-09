@@ -36,6 +36,20 @@ export const DEFAULTS = {
   dress: { pleats: 26, lengths: { Short: 0.46, Medium: 0.54, Long: 0.62 } },
   briefsColor: '#26262b',
   shape: { hips: 1, thighs: 1, calves: 1, legLength: 1 },
+  // Shoes: the colours each pair comes in
+  shoes: {
+    Heels: [
+      { name: 'Black', hex: '#111113' }, { name: 'Red', hex: '#9c1420' },
+      { name: 'Nude', hex: '#c99c84' }, { name: 'White', hex: '#eeeae4' },
+    ],
+    Sneakers: [
+      { name: 'White', hex: '#f1efea' }, { name: 'Black', hex: '#1a1a1d' },
+      { name: 'Pink', hex: '#e8a9b8' }, { name: 'Navy', hex: '#22304f' },
+    ],
+    'Ankle boots': [
+      { name: 'Black', hex: '#141416' }, { name: 'Cognac', hex: '#7a3f1d' }, { name: 'Taupe', hex: '#8a7766' },
+    ],
+  },
   wind: { strength: 1 },
   walk: { gait: 'Walk', pace: 0.42 },
   quality: 'auto',
@@ -43,6 +57,7 @@ export const DEFAULTS = {
     legwear: { style: 'Tights', denier: 20, color: '#16161a', rips: true },
     bottom: { style: 'Pleated skirt', pattern: 'Navy plaid', color: '#1d2742', length: 'Short' },
     skin: { tone: '#f1d2c0' },
+    shoes: { style: 'Heels', color: '#111113' },
   },
 };
 
@@ -80,6 +95,7 @@ export function readConfig(raw) {
   const shape = isObj(r.shape) ? r.shape : {};
   const wind = isObj(r.wind) ? r.wind : {};
   const walk = isObj(r.walk) ? r.walk : {};
+  const shoes = isObj(r.shoes) ? r.shoes : {};
   const dress = isObj(r.dress) ? r.dress : {};
 
   let thicknesses = Array.isArray(tights.thicknesses)
@@ -113,6 +129,7 @@ export function readConfig(raw) {
       legLength: clampNum(shape.legLength, 0.85, 1.15, D.shape.legLength),
     },
     wind: { strength: clampNum(wind.strength, 0, 2, D.wind.strength) },
+    shoes: Object.fromEntries(Object.entries(D.shoes).map(([k, list]) => [k, colorList(shoes[k], list, goodNamed, 8)])),
     walk: {
       gait: ['Walk', 'Stroll', 'Catwalk'].includes(walk.gait) ? walk.gait : D.walk.gait,
       pace: clampNum(walk.pace, 0.15, 0.5, D.walk.pace),
@@ -121,6 +138,6 @@ export function readConfig(raw) {
   };
   const s = isObj(r.start) ? r.start : {};
   const part = key => ({ ...D.start[key], ...(isObj(s[key]) ? s[key] : {}) });
-  config.start = normalizeOutfit({ legwear: part('legwear'), bottom: part('bottom'), skin: part('skin') }, config);
+  config.start = normalizeOutfit({ legwear: part('legwear'), bottom: part('bottom'), skin: part('skin'), shoes: part('shoes') }, config);
   return config;
 }

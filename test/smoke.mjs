@@ -149,6 +149,18 @@ async function interactionChecks(browser) {
   await waitSim(page, 1.5);
   check(walking === 1 && Number.isFinite(hemWalking) && await page.evaluate(() => window.__fittingRoom.walking()) === 0, 'she walks on the spot and stops again');
 
+  // Shoes: each pair goes on, heels lift her, and she can walk in them.
+  await page.click('[data-tab="shoes"]');
+  const lifts = {};
+  for (const style of ['Sneakers', 'Ankle boots', 'Heels']) {
+    await page.click(`[data-shoes="${style}"]`);
+    await waitSim(page, 0.4);
+    lifts[style] = await page.evaluate(() => window.__fittingRoom.shoes());
+  }
+  await page.screenshot({ path: path.join(root, 'out', 'heels.png') });
+  check(lifts.Heels.visible && lifts.Heels.lift > 0.04 && lifts.Sneakers.lift > 0.015 && lifts.Sneakers.lift < lifts.Heels.lift
+    && lifts['Ankle boots'].lift > lifts.Sneakers.lift, 'shoes go on and heels lift her', JSON.stringify(Object.fromEntries(Object.entries(lifts).map(([k, v]) => [k, +v.lift.toFixed(3)]))));
+
   // Catwalk toward the camera: she leaves the middle, turns at the end, and the view keeps her in it.
   await page.click('#walk');
   await page.click('[data-gait="Catwalk"]');

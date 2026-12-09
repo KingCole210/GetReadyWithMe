@@ -1,7 +1,7 @@
-// The wardrobe panel: tabs for Legwear, Bottom and Skin, with styles, thickness and colours.
-import { LEGWEAR_STYLES, BOTTOM_STYLES, LENGTHS, normalizeOutfit } from './outfit.js';
+// The wardrobe panel: tabs for Legwear, Bottom, Shoes and Skin, with styles, thickness and colours.
+import { LEGWEAR_STYLES, BOTTOM_STYLES, LENGTHS, SHOE_CHOICES, normalizeOutfit } from './outfit.js';
 
-const TABS = [['legwear', 'Legwear'], ['bottom', 'Bottom'], ['skin', 'Skin']];
+const TABS = [['legwear', 'Legwear'], ['bottom', 'Bottom'], ['shoes', 'Shoes'], ['skin', 'Skin']];
 
 // A small woven preview of a plaid for its swatch (a data: URL, so no image files).
 function plaidSwatch(plaid) {
@@ -76,6 +76,14 @@ export function createWardrobe(els, config, outfit, onChange) {
           b.style.backgroundImage = `url(${plaidUrls.get(p.name)})`;
           swatches.push(b);
         }
+      }
+    } else if (tab === 'shoes') {
+      const sh = look.shoes;
+      for (const s of SHOE_CHOICES) styles.push(button('opt', s, sh.style === s, () => change({ shoes: { style: s, color: sh.style === s ? sh.color : null } }), { 'data-shoes': s }));
+      for (const c of config.shoes[sh.style] || []) {
+        const b = button('sw', '', sh.color === c.hex, () => change({ shoes: { ...sh, color: c.hex } }), { 'aria-label': c.name, title: c.name });
+        b.style.background = c.hex;
+        swatches.push(b);
       }
     } else {
       for (const tone of config.skinTones) {

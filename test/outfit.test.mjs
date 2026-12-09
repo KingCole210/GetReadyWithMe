@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readConfig } from '../src/config.js';
-import { normalizeOutfit, loadOutfit, saveOutfit, randomOutfit, STORAGE_KEY, LENGTHS } from '../src/outfit.js';
+import { normalizeOutfit, loadOutfit, saveOutfit, randomOutfit, STORAGE_KEY, LENGTHS, SHOE_CHOICES } from '../src/outfit.js';
 
 const cfg = readConfig();
 
@@ -112,4 +112,20 @@ test('tights can rip unless switched off, and an odd value falls back to on', ()
   assert.equal(cfg.start.legwear.rips, true);
   assert.equal(normalizeOutfit({ legwear: { style: 'Tights', rips: false } }, cfg).legwear.rips, false);
   assert.equal(normalizeOutfit({ legwear: { style: 'Tights', rips: 'yes' } }, cfg).legwear.rips, true);
+});
+
+test('shoes: Barefoot, Heels, Sneakers or Ankle boots, each in its own colours', () => {
+  assert.deepEqual(SHOE_CHOICES, ['Barefoot', 'Heels', 'Sneakers', 'Ankle boots']);
+  const start = normalizeOutfit({}, cfg);
+  assert.deepEqual(start.shoes, cfg.start.shoes);
+  const red = cfg.shoes.Heels.find(c => c.name === 'Red').hex;
+  assert.deepEqual(normalizeOutfit({ shoes: { style: 'Heels', color: red } }, cfg).shoes, { style: 'Heels', color: red });
+  // a colour another style has falls back to this style's first
+  const pink = cfg.shoes.Sneakers.find(c => c.name === 'Pink').hex;
+  assert.equal(normalizeOutfit({ shoes: { style: 'Ankle boots', color: pink } }, cfg).shoes.color, cfg.shoes['Ankle boots'][0].hex);
+  assert.equal(normalizeOutfit({ shoes: { style: 'Clogs' } }, cfg).shoes.style, 'Barefoot');
+  for (let k = 0; k < 20; k++) {
+    const r = randomOutfit(cfg, () => k / 20).shoes;
+    assert.ok(SHOE_CHOICES.includes(r.style));
+  }
 });

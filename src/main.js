@@ -5,6 +5,7 @@ import { loadOutfit, saveOutfit, randomOutfit } from './outfit.js';
 import { buildBody } from './body.js';
 import { buildTights, stepTights, pinchTights, moveTightsPinch, releaseTights, setTightsRips, mendTights, liveIndices, tornShade, ladderShade } from './tights.js';
 import { buildBriefs } from './briefs.js';
+import { buildShoes, shoeCovers } from './shoes.js';
 import { createSkeleton, walkPose, poseBones, createDeformer, legCapsules, uncarry, restBones, GAITS, strideTravel, createPace } from './walk.js';
 import { buildSkirt, stepSkirt, grabSkirt, moveSkirtGrab, releaseSkirt, hemProfile, skirtMiddle } from './skirt.js';
 import { createRig, cutHidden } from './camera.js';
@@ -14,6 +15,7 @@ import { createStage } from './stage.js';
 import { createWardrobe } from './ui.js';
 import {
   makeSkinMaterial, makeBriefsMaterial, makeBindingMaterial, makeTightsMaterial, makeSkirtMaterial, setTightsLook, setSkirtLook, underSkirt,
+  makeShoeMaterials, setShoeColor,
 } from './materials.js';
 
 const $ = id => document.getElementById(id);
@@ -75,7 +77,9 @@ function start() {
   const body = buildBody(config.shape, quality.body);
 
   const skin = makeSkinMaterial(outfit.skin.tone);
-  const bodyMesh = new THREE.Mesh(geometry({ ...body.render, uvs: body.render.metric }), skin);
+  // (its own copies of the skin: posing writes into them, and later garments are cut from the
+  // body at rest)
+  const bodyMesh = new THREE.Mesh(geometry({ ...body.render, positions: Float32Array.from(body.render.positions), normals: Float32Array.from(body.render.normals), uvs: body.render.metric }, { inShoe: [new Float32Array(body.render.positions.length / 3), 1] }), skin);
   // The legs take no shadow-map shadows: the skirt's shadow on them is drawn by the
   // under-skirt shade instead, which stays smooth where a shadow map breaks into patches.
   bodyMesh.castShadow = true;
@@ -93,7 +97,7 @@ function start() {
   // The tights simulate in her resting pose; what's drawn is that, carried into her walking pose.
   const tightsShow = { positions: Float32Array.from(tights.positions), normals: Float32Array.from(tights.normals), stretch: Float32Array.from(tights.renderStretch) };
   const tightsMesh = new THREE.Mesh(
-    geometry({ positions: tightsShow.positions, normals: tightsShow.normals, uvs: null, indices: tights.indices }, { metric: [tights.metric, 2], stretch: [tightsShow.stretch, 1], torn: [new Float32Array(tights.toParticle.length), 1], ladder: [new Float32Array(tights.toParticle.length * 2), 2] }, true),
+    geometry({ positions: tightsShow.positions, normals: tightsShow.normals, uvs: null, indices: tights.indices }, { metric: [tights.metric, 2], stretch: [tightsShow.stretch, 1], torn: [new Float32Array(tights.toParticle.length), 1], ladder: [new Float32Array(tights.toParticle.length * 2), 2], inShoe: [new Float32Array(tights.toParticle.length), 1] }, true),
     tightsMat,
   );
   tightsMesh.renderOrder = 2;
@@ -112,12 +116,34 @@ function start() {
   stage.scene.add(bodice);
   // Walking: a skeleton carries the skin, the briefs, the bodice and the tights.
   const skeleton = createSkeleton(body);
-  const posables = [bodyMesh, briefs, binding, bodice].map(mesh => {
+  const posable = mesh => {
     const g = mesh.geometry, pos = g.attributes.position, nrm = g.attributes.normal;
     pos.setUsage(THREE.DynamicDrawUsage); nrm.setUsage(THREE.DynamicDrawUsage);
     g.boundingSphere.radius += 0.3;                  // room for a swinging leg
     return { g, restP: Float32Array.from(pos.array), restN: Float32Array.from(nrm.array), def: createDeformer(skeleton, pos.array) };
-  });
+  };
+  const posables = [bodyMesh, briefs, binding, bodice].map(posable);
+
+  // Shoes: each pair is built the first time it's worn, then kept. A pair carries its stance
+  // (heels tip her up onto the balls of her feet) and what touches the floor.
+  const pairs = new Map();
+  function pair(style) {
+    if (style === 'Barefoot') return null;
+    if (!pairs.has(style)) {
+      const built = buildShoes(body, skeleton, style), mats = makeShoeMaterials(style);
+      const meshes = ['upper', 'sole', 'heel', 'trim'].filter(k => built[k]).map(k => {
+        const g = built[k], mesh = new THREE.Mesh(geometry({ positions: Float32Array.from(g.positions), normals: Float32Array.from(g.normals), uvs: null, indices: g.indices }), mats[k]);
+        mesh.castShadow = mesh.receiveShadow = true;
+        mesh.visible = false;
+        mesh.name = `${style} ${k}`;
+        stage.scene.add(mesh);
+        return { mesh, ...posable(mesh) };
+      });
+      pairs.set(style, { built, mats, meshes, strides: null });
+    }
+    return pairs.get(style);
+  }
+  let shoesOn = null;
   const tightsDef = createDeformer(skeleton, tights.positions);
   tightsMesh.geometry.boundingSphere.radius += 0.3;
   // how much the knit over each knee opens as the knee bends (front of the knee, either leg)
@@ -128,13 +154,15 @@ function start() {
   }
   let bones = restBones();
   // Ways of walking (Walk, Stroll, Catwalk): changing mid-stride blends from one to the next.
-  const strides = Object.fromEntries(Object.keys(GAITS).map(g => [g, strideTravel(skeleton, g)]));
+  const strideSet = () => Object.fromEntries(Object.keys(GAITS).map(g => [g, strideTravel(skeleton, g)]));
+  let strides = strideSet();
+  const barefootStrides = strides;
   const mixPose = (a, b, t) => {
-    const leg = (p, q) => ({ hip: p.hip + (q.hip - p.hip) * t, knee: p.knee + (q.knee - p.knee) * t, ankle: p.ankle + (q.ankle - p.ankle) * t, cross: p.cross + (q.cross - p.cross) * t });
+    const leg = (p, q) => ({ hip: p.hip + (q.hip - p.hip) * t, knee: p.knee + (q.knee - p.knee) * t, ankle: p.ankle + (q.ankle - p.ankle) * t, toe: p.toe + (q.toe - p.toe) * t, cross: p.cross + (q.cross - p.cross) * t });
     return { left: leg(a.left, b.left), right: leg(a.right, b.right), pelvis: { roll: a.pelvis.roll + (b.pelvis.roll - a.pelvis.roll) * t, yaw: a.pelvis.yaw + (b.pelvis.yaw - a.pelvis.yaw) * t, bob: 0 } };
   };
   const STILL = mixPose(walkPose(0), walkPose(0), 0);
-  for (const side of [STILL.left, STILL.right]) side.hip = side.knee = side.ankle = side.cross = 0;
+  for (const side of [STILL.left, STILL.right]) side.hip = side.knee = side.ankle = side.cross = side.toe = 0;
   STILL.pelvis.roll = STILL.pelvis.yaw = 0;
   function poseAt(phase, amp) {
     const g = state.gaitMix < 1 ? mixPose(walkPose(phase, state.gaitFrom), walkPose(phase, state.gait), state.gaitMix) : walkPose(phase, state.gait);
@@ -147,9 +175,9 @@ function start() {
     return state.gaitMix < 1 ? d(state.gaitFrom) + (d(state.gait) - d(state.gaitFrom)) * state.gaitMix : d(state.gait);
   }
   const awayFromHome = () => state.root.x !== 0 || state.root.z !== 0 || state.root.yaw !== 0;
-  const posed = () => state.walkAmp > 0 || awayFromHome();
+  const posed = () => state.walkAmp > 0 || awayFromHome() || !!skeleton.shoe;
   function showPose(pose) {
-    for (const m of posables) {
+    for (const m of [...posables, ...(shoesOn ? shoesOn.meshes : [])]) {
       m.def.deform(bones, m.restP, m.g.attributes.position.array, m.restN, m.g.attributes.normal.array);
       m.g.attributes.position.needsUpdate = m.g.attributes.normal.needsUpdate = true;
     }
@@ -182,6 +210,7 @@ function start() {
           perPleat: 4, fullness: 1.7, rowStep: 0.028, pleatMemory: 6e-4, drape: 6e-4,
         })
         : buildSkirt(body, { pleats: config.skirt.pleats, length: config.skirt.lengths[length], waistY: 1.04 + lift });
+      if (bones.pelvis[7]) { const c = cloth.cloth; for (let i = 1; i < c.x.length; i += 3) { c.x[i] += bones.pelvis[7]; c.prev[i] += bones.pelvis[7]; } }   // she's in heels
       const mesh = new THREE.Mesh(geometry(cloth, { ao: [cloth.ao, 1] }, true), dress ? dressMat : skirtMat);
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.visible = false;
@@ -219,6 +248,29 @@ function start() {
     const worn = garment(look.bottom.style, look.bottom.length);
     for (const g of garments.values()) g.mesh.visible = g === worn;
     bodice.visible = look.bottom.style === 'Pleated dress';
+    // shoes: show the pair, take on its stance, and work out how far each stride goes in them
+    const nextShoes = pair(look.shoes.style);
+    for (const p of pairs.values()) for (const m of p.meshes) m.mesh.visible = p === nextShoes;
+    if (nextShoes) setShoeColor(nextShoes.mats, look.shoes.color);
+    if (nextShoes !== shoesOn) {
+      shoesOn = nextShoes;
+      skeleton.shoe = nextShoes ? nextShoes.built.stance : null;
+      if (nextShoes && !nextShoes.strides) nextShoes.strides = strideSet();
+      strides = nextShoes ? nextShoes.strides : barefootStrides;
+      const before = bones.pelvis;
+      bones = posed() ? poseBones(skeleton, STILL, awayFromHome() ? state.root : null) : restBones();
+      state.poseDirty = true;
+      // skirts and dresses go up or down with her, already hanging
+      const dy = bones.pelvis[7] - before[7];
+      if (dy) for (const g of garments.values()) { const c = g.cloth.cloth; for (let i = 1; i < c.x.length; i += 3) { c.x[i] += dy; c.prev[i] += dy; } }
+      // hide the skin and tights the shoes cover
+      const covers = nextShoes ? shoeCovers(skeleton, look.shoes.style) : () => false;
+      const bodyIn = bodyMesh.geometry.attributes.inShoe, R = body.render.positions;
+      for (let i = 0; i < bodyIn.count; i++) bodyIn.array[i] = covers(R[i * 3], R[i * 3 + 1], R[i * 3 + 2]) ? 1 : 0;
+      const tightsIn = tightsMesh.geometry.attributes.inShoe;
+      for (let rv = 0; rv < tightsIn.count; rv++) { const p = tights.toParticle[rv] * 3; tightsIn.array[rv] = covers(tights.rest[p], tights.rest[p + 1], tights.rest[p + 2]) ? 1 : 0; }
+      bodyIn.needsUpdate = tightsIn.needsUpdate = true;
+    }
     skin.color.set(look.skin.tone);
     saveOutfit(storage, look);
   }
@@ -278,9 +330,10 @@ function start() {
     return raycaster;
   }
   function hitTest(x, y) {
-    const targets = [...[...garments.values()].map(g => g.mesh), bodice, tightsMesh, bodyMesh].filter(m => m.visible);
+    const shoeMeshes = shoesOn ? shoesOn.meshes.map(m => m.mesh) : [];
+    const targets = [...[...garments.values()].map(g => g.mesh), bodice, tightsMesh, bodyMesh, ...shoeMeshes].filter(m => m.visible);
     const hits = rayAt(x, y).intersectObjects(targets, false);
-    if (!hits.length || hits[0].object === bodyMesh || hits[0].object === bodice) return null;
+    if (!hits.length || hits[0].object === bodyMesh || hits[0].object === bodice || shoeMeshes.includes(hits[0].object)) return null;
     const h = hits[0];
     if (h.object === tightsMesh && posed()) {   // where that spot of the tights is at rest
       const pr = tights.toParticle[h.face.a];
@@ -369,8 +422,8 @@ function start() {
       }
       pose = state.walkAmp > 0 ? poseAt(state.walkPhase, state.walkAmp) : null;
       const placed = awayFromHome();
-      bones = pose ? poseBones(skeleton, pose, placed ? state.root : null) : placed ? poseBones(skeleton, STILL, state.root) : restBones();
-      const legs = (pose || placed || was > 0) ? { pelvis: bones.pelvis, capsules: legCapsules(bones, skeleton), profileBelow: pose ? body.crotchY + 0.02 : -Infinity } : null;
+      bones = pose ? poseBones(skeleton, pose, placed ? state.root : null) : (placed || shoesOn) ? poseBones(skeleton, STILL, placed ? state.root : null) : restBones();
+      const legs = (pose || placed || shoesOn || was > 0) ? { pelvis: bones.pelvis, capsules: legCapsules(bones, skeleton), profileBelow: pose ? body.crotchY + 0.02 : -Infinity } : null;
       const worn = wearing();
       if (worn.mesh && worn.mesh.visible) {
         stepSkirt(worn.cloth, 1 / 60, { body, windOn: state.wind && !reduceMotion, windStrength: config.wind.strength, time: state.time - (state.windStart || 0), pose: legs });
@@ -407,6 +460,7 @@ function start() {
     stage.resize();
     rig.update(dt);
     rig.follow(state.root.x, state.root.z);
+    rig.cutY = body.cutY + (bones.drop || 0);       // she stands taller in heels
     rig.apply(stage.camera, stage.aspect);
     stage.follow(stage.camera, state.root);
     stage.render();
@@ -427,6 +481,12 @@ function start() {
     tightsActive: () => !!tights.sim,
     walking: () => state.walkAmp,
     where: () => ({ ...state.root, gait: state.gait, pacing: state.pacing }),
+    shoesOnly() { for (const m of stage.scene.children) if (m.isMesh && !(shoesOn && shoesOn.meshes.some(q => q.mesh === m)) && m.geometry.type !== 'CircleGeometry' && m.geometry.type !== 'PlaneGeometry') m.visible = false; },
+    view(y, azimuth, distance, elevation) {          // for screenshots: point the camera
+      rig.anim = null; rig.target.y = y; rig.azimuth = azimuth; rig.zoomed = true; rig.distance = distance;
+      if (elevation !== undefined) rig.elevation = elevation;
+    },
+    shoes: () => ({ style: outfit.shoes.style, lift: bones.drop || 0, visible: !!shoesOn && shoesOn.meshes.every(m => m.mesh.visible) }),
     tornFaces: () => tights.torn.reduce((n, v) => n + v, 0),
     skirtVisible: () => outfit.bottom.style === 'Pleated skirt' && !!wearing().mesh?.visible,
     dressVisible: () => outfit.bottom.style === 'Pleated dress' && !!wearing().mesh?.visible,

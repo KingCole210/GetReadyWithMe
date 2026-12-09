@@ -19,12 +19,24 @@ export function createSkeleton(body) {
   const L = body.landmarks, crotch = body.crotchY;
   const [kx, kz] = legCentre(body, L.knee), [ax, az] = legCentre(body, L.ankle + 0.01);
   const hipY = crotch + 0.075;
-  return {
+  // The foot's own frame (turned out by `turn`): fx toward the outer side, fz forward.
+  const F = body.foot || { ax, az, turn: 0.07 }, c = Math.cos(F.turn), sn = Math.sin(F.turn);
+  const fromFoot = (fx, y, fz) => [F.ax + fx * c + fz * sn, y, F.az - fx * sn + fz * c];
+  const toFoot = (x, z) => { const qx = x - F.ax, qz = z - F.az; return [qx * c - qz * sn, qx * sn + qz * c]; };
+  const sk = {
     crotch, hipY, kneeY: L.knee, ankleY: L.ankle,
     // joints of the left leg; the right mirrors in x
     hip: [0.085, hipY, 0.01], knee: [kx, L.knee, kz + 0.004], ankle: [ax, L.ankle, az],
     toe: [ax - 0.01, 0.0, az + 0.17], heel: [ax, 0.0, az - 0.05],
+    // the toes hinge at the ball of the foot, across the foot
+    ball: fromFoot(0.006, 0.02, 0.106), toeAxis: [c, 0, -sn],
+    fromFoot, toFoot,
+    shoe: null,                          // a shoe's stance and floor contacts (see heelStance)
   };
+  sk.contacts = [
+    { p: sk.heel, bone: 2 }, { p: fromFoot(0.004, 0, 0.1), bone: 2 }, { p: sk.toe, bone: 3 },
+  ];
+  return sk;
 }
 
 // Ways of walking. rate: strides per second; hip/knee: swing sizes; push/strike: toe-off and
@@ -51,6 +63,7 @@ export function walkPose(phase, gait = 'Walk') {
       hip: g.hip * Math.sin(a) + 0.04,
       knee: 0.06 + g.knee * swing + g.strike * strike,
       ankle: 0.18 * swing - g.push * push + 0.12 * strike,
+      toe: 1.1 * g.push * push,                                         // toes bend as she pushes off
       cross: g.cross,
     };
   };
@@ -72,6 +85,13 @@ function mul(A, B) {
   }
   return C;
 }
+// rotation by `ang` about a unit axis through point p
+function rotAxis(u, ang, p) {
+  const c = Math.cos(ang), s = Math.sin(ang), t = 1 - c, [x, y, z] = u;
+  const R = [t * x * x + c, t * x * y - s * z, t * x * z + s * y, 0, t * x * y + s * z, t * y * y + c, t * y * z - s * x, 0, t * x * z - s * y, t * y * z + s * x, t * z * z + c, 0];
+  const T = [1, 0, 0, p[0], 0, 1, 0, p[1], 0, 0, 1, p[2]], Ti = [1, 0, 0, -p[0], 0, 1, 0, -p[1], 0, 0, 1, -p[2]];
+  return mul(T, mul(R, Ti));
+}
 // rotation by `ang` about axis x (axis 0), y (1) or z (2), about point p
 function rotAbout(axis, ang, p) {
   const c = Math.cos(ang), s = Math.sin(ang);
@@ -84,8 +104,9 @@ function rotAbout(axis, ang, p) {
 }
 const apply = (M, x, y, z) => [M[0] * x + M[1] * y + M[2] * z + M[3], M[4] * x + M[5] * y + M[6] * z + M[7], M[8] * x + M[9] * y + M[10] * z + M[11]];
 
-// Bone matrices for a pose: per side [thigh, shin, foot], plus the pelvis. A leg swinging forward
-// is a rotation by -angle about x (z forward, y up).
+// Bone matrices for a pose: per side [thigh, shin, foot, toes], plus the pelvis. A leg swinging
+// forward is a rotation by -angle about x (z forward, y up). A shoe (`sk.shoe`) adds its stance
+// (heels: the foot tipped down, the toes bent back flat) and decides what touches the floor.
 // `root` ({ x, z, yaw }) places her in the room: where she stands and which way she faces.
 export function poseBones(sk, pose, root = null) {
   const pelvisC = [0, sk.hipY, 0];
@@ -95,14 +116,18 @@ export function poseBones(sk, pose, root = null) {
     // The legs undo the hip sway so the feet stay under her, then angle in for a catwalk.
     const thigh = mul(P, mul(rotAbout(2, -pose.pelvis.roll - s * (q.cross || 0), m(sk.hip)), rotAbout(0, -q.hip, m(sk.hip))));
     const shin = mul(thigh, rotAbout(0, q.knee, m(sk.knee)));
-    const foot = mul(shin, rotAbout(0, -q.ankle, m(sk.ankle)));
-    return [thigh, shin, foot];
+    const st = sk.shoe ? sk.shoe.stance : null;
+    const foot = mul(shin, rotAbout(0, -(q.ankle + (st ? st.ankle : 0)), m(sk.ankle)));
+    const axis = [sk.toeAxis[0], 0, sk.toeAxis[2] * s];
+    const toes = mul(foot, rotAxis(axis, -((q.toe || 0) + (st ? st.toe : 0)), m(sk.ball)));
+    return [thigh, shin, foot, toes];
   };
   const bones = { pelvis: P, left: side(1, pose.left), right: side(-1, pose.right) };
   // Keep her standing on the floor: lift or lower everything so the lowest heel or toe touches it.
   let low = Infinity;
+  const contacts = sk.shoe ? sk.shoe.contacts : sk.contacts;
   for (const [s, b] of [[1, bones.left], [-1, bones.right]]) {
-    for (const p of [sk.toe, sk.heel]) low = Math.min(low, apply(b[2], p[0] * s, p[1], p[2])[1]);
+    for (const { p, bone } of contacts) low = Math.min(low, apply(b[bone], p[0] * s, p[1], p[2])[1]);
   }
   let lift = [1, 0, 0, 0, 0, 1, 0, -low, 0, 0, 1, 0];
   if (root) lift = mul(mul([1, 0, 0, root.x, 0, 1, 0, 0, 0, 0, 1, root.z], rotAbout(1, root.yaw, [0, 0, 0])), lift);
@@ -112,7 +137,8 @@ export function poseBones(sk, pose, root = null) {
   return bones;
 }
 
-// Skin weights for a resting point: [pelvis, thigh, shin, foot] and which side's leg.
+// Skin weights for a resting point: [pelvis, thigh, shin, foot, toes] and which side's leg.
+export const WEIGHTS = 6;
 export function weightsAt(sk, x, y, z, out) {
   const ax = Math.abs(x);
   let thigh = smoothstep(sk.hipY + 0.07, sk.hipY - 0.06, y);
@@ -121,39 +147,47 @@ export function weightsAt(sk, x, y, z, out) {
   thigh *= 1 - smoothstep(sk.crotch - 0.13, sk.crotch - 0.01, y) * (1 - smoothstep(0.004, 0.08, ax));
   const shin = smoothstep(sk.kneeY + 0.045, sk.kneeY - 0.045, y);
   const foot = smoothstep(sk.ankleY + 0.03, sk.ankleY - 0.015, y);
-  out[0] = 1 - thigh; out[1] = thigh * (1 - shin); out[2] = thigh * shin * (1 - foot); out[3] = thigh * shin * foot;
-  out[4] = x >= 0 ? 1 : -1;
+  // the toes: in front of a line across the ball (slanting back to the little toe), low down
+  let toes = 0;
+  if (sk.toFoot && y < 0.06) {
+    const [fx, fz] = sk.toFoot(ax, z), hinge = 0.114 + (0.092 - 0.114) * clamp((fx + 0.024) / 0.06, 0, 1);
+    toes = smoothstep(-0.022, 0.022, fz - hinge) * smoothstep(0.065, 0.045, y);
+  }
+  const f = thigh * shin * foot;
+  out[0] = 1 - thigh; out[1] = thigh * (1 - shin); out[2] = thigh * shin * (1 - foot); out[3] = f * (1 - toes); out[4] = f * toes;
+  out[5] = x >= 0 ? 1 : -1;
   return out;
 }
 
 // Blended matrix for weights w (from weightsAt).
 export function blend(bones, w) {
-  const leg = w[4] > 0 ? bones.left : bones.right, M = new Array(12);
-  for (let i = 0; i < 12; i++) M[i] = w[0] * bones.pelvis[i] + w[1] * leg[0][i] + w[2] * leg[1][i] + w[3] * leg[2][i];
+  const leg = w[5] > 0 ? bones.left : bones.right, M = new Array(12);
+  for (let i = 0; i < 12; i++) M[i] = w[0] * bones.pelvis[i] + w[1] * leg[0][i] + w[2] * leg[1][i] + w[3] * leg[2][i] + w[4] * leg[3][i];
   return M;
 }
 
 // A deformer for one set of resting points: weights are worked out once, then each call carries
 // positions (and normals) into the current pose.
 export function createDeformer(sk, rest) {
-  const n = rest.length / 3, W = new Float32Array(n * 5), w = new Array(5);
+  const K = WEIGHTS, n = rest.length / 3, W = new Float32Array(n * K), w = new Array(K);
   for (let i = 0; i < n; i++) {
     weightsAt(sk, rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2], w);
-    for (let k = 0; k < 5; k++) W[i * 5 + k] = w[k];
+    for (let k = 0; k < K; k++) W[i * K + k] = w[k];
   }
   return {
     weights: W,
     deform(bones, src, dst, nSrc = null, nDst = null) {
       const P = bones.pelvis, Lb = bones.left, Rb = bones.right;
       for (let i = 0; i < n; i++) {
-        const o = i * 5, leg = W[o + 4] > 0 ? Lb : Rb, a = W[o], b = W[o + 1], c = W[o + 2], d = W[o + 3];
-        const T = leg[0], S = leg[1], F = leg[2];
+        const o = i * K, leg = W[o + 5] > 0 ? Lb : Rb, a = W[o], b = W[o + 1], c = W[o + 2], d = W[o + 3], e = W[o + 4];
+        const T = leg[0], S = leg[1], F = leg[2], G = leg[3];
         const x = src[i * 3], y = src[i * 3 + 1], z = src[i * 3 + 2];
         for (let r = 0; r < 3; r++) {
-          const m0 = a * P[r * 4] + b * T[r * 4] + c * S[r * 4] + d * F[r * 4];
-          const m1 = a * P[r * 4 + 1] + b * T[r * 4 + 1] + c * S[r * 4 + 1] + d * F[r * 4 + 1];
-          const m2 = a * P[r * 4 + 2] + b * T[r * 4 + 2] + c * S[r * 4 + 2] + d * F[r * 4 + 2];
-          const m3 = a * P[r * 4 + 3] + b * T[r * 4 + 3] + c * S[r * 4 + 3] + d * F[r * 4 + 3];
+          const q = r * 4;
+          const m0 = a * P[q] + b * T[q] + c * S[q] + d * F[q] + e * G[q];
+          const m1 = a * P[q + 1] + b * T[q + 1] + c * S[q + 1] + d * F[q + 1] + e * G[q + 1];
+          const m2 = a * P[q + 2] + b * T[q + 2] + c * S[q + 2] + d * F[q + 2] + e * G[q + 2];
+          const m3 = a * P[q + 3] + b * T[q + 3] + c * S[q + 3] + d * F[q + 3] + e * G[q + 3];
           dst[i * 3 + r] = m0 * x + m1 * y + m2 * z + m3;
           if (nSrc) nDst[i * 3 + r] = m0 * nSrc[i * 3] + m1 * nSrc[i * 3 + 1] + m2 * nSrc[i * 3 + 2];
         }
@@ -167,9 +201,9 @@ export function createDeformer(sk, rest) {
 }
 
 // Point and inverse helpers for single points (pinching while she walks).
-export function carry(bones, sk, p) { return apply(blend(bones, weightsAt(sk, p[0], p[1], p[2], new Array(5))), p[0], p[1], p[2]); }
+export function carry(bones, sk, p) { return apply(blend(bones, weightsAt(sk, p[0], p[1], p[2], new Array(WEIGHTS))), p[0], p[1], p[2]); }
 export function uncarry(bones, sk, restRef, p) {
-  const M = blend(bones, weightsAt(sk, restRef[0], restRef[1], restRef[2], new Array(5)));
+  const M = blend(bones, weightsAt(sk, restRef[0], restRef[1], restRef[2], new Array(WEIGHTS)));
   // invert the 3x3 part (close to a rotation; solve exactly) and the translation
   const a = M[0], b = M[1], c = M[2], d = M[4], e = M[5], f = M[6], g = M[8], h = M[9], k = M[10];
   const det = a * (e * k - f * h) - b * (d * k - f * g) + c * (d * h - e * g);
@@ -194,7 +228,56 @@ export function legCapsules(bones, sk) {
   return out;
 }
 
-export const restBones = () => ({ pelvis: IDENT, left: [IDENT, IDENT, IDENT], right: [IDENT, IDENT, IDENT], drop: 0 });
+export const restBones = () => ({ pelvis: IDENT, left: [IDENT, IDENT, IDENT, IDENT], right: [IDENT, IDENT, IDENT, IDENT], drop: 0 });
+
+// A heeled shoe's stance: how far the foot tips down (and the toes bend back flat) so the bottom
+// of her heel sits `heel` metres above the ball of the foot, and the points of the shoe that
+// touch the floor, in the resting frame of the left foot (sole `sole` thick under the foot).
+// For a flat shoe pass heel: 0.
+export function heelStance(sk, { heel, sole = 0.004, heelAt = -0.022, tipForward = 0.006 }) {
+  const ballBottom = [sk.ball[0], -sole, sk.ball[2]];
+  const heelBottom = sk.fromFoot(0.0, -sole, heelAt);
+  const pose = a => {
+    const q = { left: { hip: 0, knee: 0, ankle: 0, toe: 0, cross: 0 }, right: { hip: 0, knee: 0, ankle: 0, toe: 0, cross: 0 }, pelvis: { roll: 0, yaw: 0, bob: 0 } };
+    const keep = sk.shoe;
+    sk.shoe = { stance: { ankle: -a, toe: a }, contacts: [{ p: ballBottom, bone: 3 }] };
+    const b = poseBones(sk, q);
+    sk.shoe = keep;
+    return b;
+  };
+  let lo = 0, hi = 1.0;
+  if (heel > 0) {
+    for (let it = 0; it < 40; it++) {
+      const mid = (lo + hi) / 2, b = pose(mid);
+      const h = apply(b.left[2], ...heelBottom)[1] - apply(b.left[3], ...ballBottom)[1];
+      if (h < heel) lo = mid; else hi = mid;
+    }
+  }
+  const a = heel > 0 ? (lo + hi) / 2 : 0, b = pose(a), F = b.left[2];
+  // the tip of the heel: straight down from the bottom of her heel to the floor (a touch
+  // forward), carried back into the foot's resting frame
+  const top = apply(F, ...heelBottom), floorY = apply(b.left[3], ...ballBottom)[1];
+  const tipWorld = [top[0], floorY, top[2] + tipForward];
+  const heelTip = heel > 0 ? unapply(F, tipWorld) : heelBottom;
+  const toeTip = [sk.toe[0], -sole, sk.toe[2]];
+  return {
+    angle: a, stance: { ankle: -a, toe: a }, heel, sole,
+    heelTop: heelBottom, heelTip, ball: ballBottom, toeTip,
+    contacts: [{ p: heelTip, bone: 2 }, { p: ballBottom, bone: 3 }, { p: toeTip, bone: 3 }, { p: sk.fromFoot(0.004, -sole, 0.07), bone: 2 }],
+    // a world point at the stance carried back to the foot's rest frame, for building heels
+    toRest: p => unapply(F, p), atStance: p => apply(F, ...p),
+  };
+}
+function unapply(M, p) {
+  const a = M[0], b = M[1], c = M[2], d = M[4], e = M[5], f = M[6], g = M[8], h = M[9], k = M[10];
+  const det = a * (e * k - f * h) - b * (d * k - f * g) + c * (d * h - e * g);
+  const x = p[0] - M[3], y = p[1] - M[7], z = p[2] - M[11];
+  return [
+    ((e * k - f * h) * x - (b * k - c * h) * y + (b * f - c * e) * z) / det,
+    (-(d * k - f * g) * x + (a * k - c * g) * y - (a * f - c * d) * z) / det,
+    ((d * h - e * g) * x - (a * h - b * g) * y + (a * e - b * d) * z) / det,
+  ];
+}
 export { apply as applyMatrix, clamp };
 
 // How far she has moved forward at each point of a stride, so the foot on the ground stays put:
@@ -202,12 +285,13 @@ export { apply as applyMatrix, clamp };
 // Returns { length (metres per stride), speed (metres per second), at(phase) (metres into the stride) }.
 export function strideTravel(sk, gait = 'Walk') {
   const g = GAITS[gait] || GAITS.Walk, K = 240, table = new Float64Array(K + 1);
+  const points = sk.shoe ? sk.shoe.contacts : sk.contacts;
   const contact = (b, pick) => {
     let best = null;
-    for (const [leg, s] of [[b.left[2], 1], [b.right[2], -1]]) for (const p of [sk.heel, sk.toe]) {
-      const q = apply(leg, p[0] * s, p[1], p[2]);
-      if (pick ? pick === `${s}${p === sk.heel}` : (!best || q[1] < best.q[1])) best = { q, key: `${s}${p === sk.heel}` };
-    }
+    for (const [leg, s] of [[b.left, 1], [b.right, -1]]) points.forEach(({ p, bone }, k) => {
+      const q = apply(leg[bone], p[0] * s, p[1], p[2]), key = `${s}:${k}`;
+      if (pick ? pick === key : (!best || q[1] < best.q[1])) best = { q, key };
+    });
     return best;
   };
   for (let k = 1; k <= K; k++) {

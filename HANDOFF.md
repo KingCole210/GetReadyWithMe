@@ -37,6 +37,15 @@ The owner wants it to look real, "not Roblox", and wants to be able to edit it t
   - Where she stands (`state.root`: x, z, yaw) goes into every bone; the camera, lights, floor
     shadow and under-skirt shade follow her. The skirt collides with her body in her own frame.
   - EDIT ME: `walk: { gait, pace }` sets the first gait and how far she goes from the middle.
+- **Shoes** (Shoes tab): Barefoot, Heels (stiletto pumps), Sneakers, Ankle boots, each in its own
+  colours (EDIT ME `shoes`; `start.shoes` picks the first pair).
+  - `src/shoes.js` cuts each upper from her skin recast onto a shoe-shaped foot
+    (`body.castShoe`: toes inside a smooth toe box, arch filled), lifts it off and pulls it taut,
+    with a finished top edge; plus a sole, and a heel post for the heels and boots.
+  - A heeled pair sets her stance (`heelStance` in `walk.js`): the foot tips onto the ball, the
+    toes (their own bone now) stay flat, and the heel post reaches the floor. She stands taller
+    and walks in them; strides are worked out per pair so her feet stay planted.
+  - Skin and tights inside a shoe are hidden (an `inShoe` attribute), so nothing pokes through.
 - **The tights rip** (a Rips chip in the Legwear tab, on by default):
   - Pull far enough past the knit's normal limit and the most stretched stitches break, a few
     per frame, so the hole opens progressively.
@@ -70,7 +79,7 @@ The owner wants it to look real, "not Roblox", and wants to be able to edit it t
 
 ```bash
 npm install
-npm test          # 134 unit tests (node:test), about 25 s
+npm test          # 142 unit tests (node:test), about 25 s
 npm run build     # bundles src/ into dist/index.html (one self-contained page)
 npm run smoke     # 22 browser checks; needs Chrome at /usr/bin/google-chrome
 ```
@@ -107,6 +116,8 @@ breaking the page. Rebuild after editing (`npm run build`).
 | `src/cloth.js` | XPBD cloth solver: distance constraints, strain limiting, attachments, grab with reach limits |
 | `src/tights.js` | Tights layer, coverage maths, local pinch simulation that sleeps and wakes |
 | `src/skirt.js` | Pleated skirt and dress: rest shape, simulation, hem grab, air from below, fold shading, hem profile |
+| `src/shoes.js` | Shoes: uppers, soles, heel posts, what each covers |
+| `src/cut.js` | Cutting garments from the skin (briefs, shoes): clip, topology, tension, edge bindings |
 | `src/walk.js` | Walking: skeleton, gait, skin weights, deformers, leg capsules for the skirt |
 | `src/camera.js` | Orbit rig with limits that keep the waist cut out of view |
 | `src/gestures.js` | Pointer gestures: pinch, orbit, zoom, pan, cancel, lost capture |

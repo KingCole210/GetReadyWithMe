@@ -163,6 +163,16 @@ float underSkirt(vec3 p) {
   float inside = smoothstep(hem - 0.09, hem + 0.05, p.y) * (1.0 - smoothstep(uSkirtTop - 0.01, uSkirtTop + 0.01, p.y));
   return mix(1.0, 0.36, inside);
 }`;
+// Skin and tights inside a shoe aren't drawn (an `inShoe` attribute, 1 where the shoe covers),
+// so nothing can poke through the leather.
+function hideInShoes(shader) {
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute float inShoe;\nvarying float vInShoe;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInShoe = inShoe;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying float vInShoe;')
+    .replace('void main() {', 'void main() {\n  if (vInShoe > 0.5) discard;');
+}
 function shadeUnderSkirt(shader, { varying = true } = {}) {
   Object.assign(shader.uniforms, underSkirt);
   if (varying) {
@@ -194,6 +204,7 @@ export function makeSkinMaterial(tone) {
       ),
     );
     shadeUnderSkirt(shader);
+    hideInShoes(shader);
   };
   return m;
 }
@@ -264,6 +275,7 @@ export function makeTightsMaterial({ color, denier, top, crotch }) {
         diffuseColor.a = clamp(seen, 0.0, 1.0);
         #include <opaque_fragment>`);
     shadeUnderSkirt(shader);
+    hideInShoes(shader);
   };
   return m;
 }
@@ -299,4 +311,23 @@ export function setSkirtLook(m, { plaid, color }) {
   if (plaid) { m.map = plaidTexture(plaid); m.color.set('#ffffff'); m.sheenColor = new THREE.Color('#ffffff').multiplyScalar(0.25); }
   else { m.map = null; m.color.set(color); m.sheenColor = lighten(color, 0.4).multiplyScalar(0.35); }
   m.needsUpdate = true;
+}
+
+// Shoes: patent leather heels, canvas sneakers with rubber soles, leather ankle boots.
+// Returns one material per part (upper, sole, heel, trim); setShoeColor recolours a pair.
+export function makeShoeMaterials(style) {
+  const P = (o) => new THREE.MeshPhysicalMaterial(o);
+  if (style === 'Heels') {
+    const patent = P({ color: '#111113', roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.06, specularIntensity: 0.8 });
+    return { upper: patent, heel: patent, trim: patent, sole: P({ color: '#2a1d18', roughness: 0.55 }), tinted: [patent] };
+  }
+  if (style === 'Sneakers') {
+    const canvas = P({ color: '#f1efea', roughness: 0.86, sheen: 0.5, sheenRoughness: 0.6, normalMap: jerseyNormal(), normalScale: new THREE.Vector2(0.5, 0.5) });
+    return { upper: canvas, trim: P({ color: '#f4f2ee', roughness: 0.7, sheen: 0.4 }), sole: P({ color: '#d9d5cb', roughness: 0.66 }), heel: canvas, tinted: [canvas] };
+  }
+  const leather = P({ color: '#141416', roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.35 });
+  return { upper: leather, trim: leather, heel: P({ color: '#1d1714', roughness: 0.5 }), sole: P({ color: '#1a1614', roughness: 0.65 }), tinted: [leather] };
+}
+export function setShoeColor(mats, color) {
+  for (const m of mats.tinted) { m.color.set(color); if (m.sheenColor) m.sheenColor.copy(lighten(color, 0.3)); }
 }

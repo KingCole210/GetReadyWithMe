@@ -5,6 +5,7 @@ export const STORAGE_KEY = 'fitting-room-look-v1';
 export const LEGWEAR_STYLES = ['Tights', 'None'];
 export const BOTTOM_STYLES = ['Pleated skirt', 'Pleated dress', 'Underwear'];
 export const LENGTHS = ['Short', 'Medium', 'Long'];
+export const SHOE_CHOICES = ['Barefoot', 'Heels', 'Sneakers', 'Ankle boots'];
 
 const pick = (list, value, fallback) => (list.includes(value) ? value : fallback);
 
@@ -20,6 +21,7 @@ export function normalizeOutfit(raw, config) {
   const leg = r.legwear && typeof r.legwear === 'object' ? r.legwear : {};
   const bot = r.bottom && typeof r.bottom === 'object' ? r.bottom : {};
   const skin = r.skin && typeof r.skin === 'object' ? r.skin : {};
+  const shoe = r.shoes && typeof r.shoes === 'object' ? r.shoes : null;
   const start = config.start || {};
   const tightsHex = config.tights.colors.map(c => c.hex);
   const skirtHex = config.skirt.colors.map(c => c.hex);
@@ -41,7 +43,14 @@ export function normalizeOutfit(raw, config) {
       length: pick(LENGTHS, bot.length, start.bottom && LENGTHS.includes(start.bottom.length) ? start.bottom.length : 'Medium'),
     },
     skin: { tone: pick(config.skinTones, skin.tone, config.skinTones[0]) },
+    shoes: shoesOf(shoe || start.shoes || {}, config),
   };
+}
+function shoesOf(s, config) {
+  const style = pick(SHOE_CHOICES, s.style, 'Barefoot');
+  const list = (config.shoes && config.shoes[style]) || [];
+  const hex = list.map(c => c.hex);
+  return { style, color: hex.length ? pick(hex, s.color, hex[0]) : null };
 }
 
 export function loadOutfit(storage, config) {
@@ -77,5 +86,6 @@ export function randomOutfit(config, rand = Math.random) {
       length: any(LENGTHS),
     },
     skin: { tone: any(config.skinTones) },
+    shoes: (() => { const style = any(SHOE_CHOICES); const list = config.shoes[style]; return { style, color: list ? any(list).hex : null }; })(),
   }, config);
 }
