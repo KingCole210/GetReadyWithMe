@@ -31,7 +31,7 @@ export const DEFAULTS = {
       { name: 'Grey plaid', colors: ['#6b6e74', '#2b2d33', '#a9abb0', '#7a2630'], sett: [20, 10, 6, 2] },
     ],
     pleats: 16,
-    lengths: { Short: 0.33, Medium: 0.39, Long: 0.46 },
+    lengths: { Short: 0.29, Medium: 0.36, Long: 0.45 },
   },
   dress: { pleats: 26, lengths: { Short: 0.46, Medium: 0.54, Long: 0.62 } },
   briefsColor: '#26262b',

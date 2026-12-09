@@ -23,9 +23,9 @@ test('pleats clamp to whole numbers from 10 to 24', () => {
 });
 
 test('the skirt comes in Short, Medium and Long, each clamped to 0.20-0.50 m', () => {
-  assert.deepEqual(readConfig().skirt.lengths, { Short: 0.33, Medium: 0.39, Long: 0.46 });
-  assert.deepEqual(readConfig({ skirt: { lengths: { Short: 0.1, Long: 0.9 } } }).skirt.lengths, { Short: 0.2, Medium: 0.39, Long: 0.5 });
-  assert.deepEqual(readConfig({ skirt: { lengths: { Medium: 'x' } } }).skirt.lengths, { Short: 0.33, Medium: 0.39, Long: 0.46 });
+  assert.deepEqual(readConfig().skirt.lengths, { Short: 0.29, Medium: 0.36, Long: 0.45 });
+  assert.deepEqual(readConfig({ skirt: { lengths: { Short: 0.1, Long: 0.9 } } }).skirt.lengths, { Short: 0.2, Medium: 0.36, Long: 0.5 });
+  assert.deepEqual(readConfig({ skirt: { lengths: { Medium: 'x' } } }).skirt.lengths, { Short: 0.29, Medium: 0.36, Long: 0.45 });
 });
 
 test('stretchiness clamps to 0.5-2', () => {
