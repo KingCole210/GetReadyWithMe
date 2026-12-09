@@ -89,13 +89,13 @@ async function interactionChecks(browser) {
   const back = Math.hypot(after[0] - hem[0], after[1] - hem[1], after[2] - hem[2]);
   check(back < 0.025, 'the skirt settles back after a tug', `${(back * 100).toFixed(1)} cm from where it hung`);
 
-  // Lengths: even Short covers her briefs from the front (crotch at 0.79 m); Long is longer still.
+  // Lengths: even Short ends below her crotch (0.79 m), so her panties are hidden from the front.
   const shortHem = await page.evaluate(() => window.__fittingRoom.hemHeight());
   await page.evaluate(() => { document.querySelector('[data-tab="bottom"]').click(); document.querySelector('[data-length="Long"]').click(); });
   await waitSim(page, 0.3);
   const longHem = await page.evaluate(() => window.__fittingRoom.hemHeight());
   const lift = (await page.evaluate(() => window.__fittingRoom.shoes())).lift;   // heels make her taller
-  check(shortHem - lift < 0.74 && longHem < shortHem - 0.08, 'Short covers her briefs and Long is longer', `hems at ${(shortHem - lift).toFixed(2)} m and ${(longHem - lift).toFixed(2)} m, standing ${lift.toFixed(3)} m taller`);
+  check(shortHem - lift < 0.77 && longHem < shortHem - 0.08, 'Short covers her panties and Long is longer', `hems at ${(shortHem - lift).toFixed(2)} m and ${(longHem - lift).toFixed(2)} m, standing ${lift.toFixed(3)} m taller`);
   await page.evaluate(() => document.querySelector('[data-length="Short"]').click());
 
   // Change the outfit in the middle of a pinch: the grab ends cleanly.

@@ -276,7 +276,7 @@ export function makeTightsMaterial({ color, denier, top, crotch }) {
         // Real sheer tights: a denser panty over the hips, ending in a line round the top of each
         // thigh (a little lower on the outside), with a fine seam up the middle; a denser toe.
         float ax = abs(vWorld.x);
-        float pantyLine = uCrotch - 0.05 + 0.025 * smoothstep(0.03, 0.17, ax);
+        float pantyLine = uCrotch - 0.025 + 0.03 * smoothstep(0.03, 0.17, ax);
         float panty = smoothstep(pantyLine - 0.0015, pantyLine + 0.0015, vWorld.y);
         float toe = smoothstep(0.112, 0.122, vWorld.z) * (1.0 - smoothstep(0.045, 0.055, vWorld.y));
         float base = max(uCoverage, max(uPanty * panty, uToe * toe));

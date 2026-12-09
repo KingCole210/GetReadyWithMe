@@ -265,9 +265,9 @@ test('walking across the room and turning round, the skirt goes with her and sta
   assert.ok(hem.every(y => y > body.crotchY - 0.1 && y < s.waistY), 'hem measured round where she is now');
 });
 
-test('from the front, even the short skirt covers her briefs and the top of her tights', () => {
+test('from the front, even the short skirt covers her panties and the top of her tights', () => {
   const cfg = readConfig({});
-  const panty = body.crotchY - 0.05;              // where the denser top of the tights ends, at the front
+  const panty = body.crotchY - 0.025;             // where the denser top of the tights ends, at the front (see the tights shader)
   for (const [name, length] of Object.entries(cfg.skirt.lengths)) {
     const s = hung({ length });
     const hem = hemProfile(s, new Float32Array(16));

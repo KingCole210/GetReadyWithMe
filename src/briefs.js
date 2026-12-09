@@ -14,7 +14,8 @@ const RELAX = 80;                            // tension passes
 // the back covers most of the bottom, the front rises to the hip at the sides).
 export function briefsLines(body) {
   const lift = body.crotchY - 0.79, crotch = body.crotchY;
-  const side = 0.90 + lift, front = 0.918 + lift, back = 0.928 + lift;
+  // a low-rise panty: the waistband sits low on the hips, and the legs are cut high at the sides
+  const side = 0.882 + lift, front = 0.9 + lift, back = 0.912 + lift;
   return {
     waist(x, z) {
       const s = Math.abs(z) / (Math.hypot(x, z) || 1);
@@ -22,7 +23,7 @@ export function briefsLines(body) {
     },
     leg(x, z) {
       const u = Math.abs(x), f = smoothstep(-0.04, 0.04, z);
-      return crotch - 0.012 + lerp(0.07 * smoothstep(0.02, 0.17, u), 0.092 * smoothstep(0.016, 0.16, u), f);
+      return crotch - 0.012 + lerp(0.07 * smoothstep(0.02, 0.17, u), 0.098 * smoothstep(0.014, 0.13, u), f);
     },
   };
 }
