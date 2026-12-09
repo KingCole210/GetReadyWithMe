@@ -152,3 +152,33 @@ test('in heels she stands on the balls of her feet with the heel lifted, toes fl
     }
   } finally { sk.shoe = was; }
 });
+
+// ---- the upper body ----
+import { buildUpper } from '../src/upper/index.js';
+import { createUpperDeformer } from '../src/walk.js';
+const upper = buildUpper(body, { quality: 'low' });
+
+test('the upper body rides on the skeleton: still at rest, and joined to the waist while she walks', () => {
+  const def = createUpperDeformer(sk, upper.positions), out = new Float32Array(upper.positions.length);
+  def.deform(restBones(), upper.positions, out);
+  for (let i = 0; i < out.length; i++) assert.ok(Math.abs(out[i] - upper.positions[i]) < 1e-6);
+  const lowerDef = createDeformer(sk, body.positions), low = new Float32Array(body.positions.length);
+  for (const gait of Object.keys(GAITS)) {
+    for (const ph of [0.1, 0.35, 0.6, 0.85]) {
+      const b = poseBones(sk, walkPose(ph, gait), { x: 0.2, z: -0.1, yaw: 0.7 });
+      def.deform(b, upper.positions, out); lowerDef.deform(b, body.positions, low);
+      for (const v of upper.seam.lower) {
+        let best = Infinity;
+        for (let i = 0; i < low.length; i += 3) best = Math.min(best, Math.hypot(low[i] - out[v * 3], low[i + 1] - out[v * 3 + 1], low[i + 2] - out[v * 3 + 2]));
+        assert.ok(best < 1e-5, `${gait} ${ph}: waist opens by ${best}`);
+      }
+    }
+  }
+});
+
+test('walking, her shoulders turn against her hips and stay level', () => {
+  const b = poseBones(sk, walkPose(0.25, 'Catwalk'));
+  const yaw = M => Math.atan2(M[2], M[0]);
+  assert.ok(Math.sign(yaw(b.upper.chest)) !== Math.sign(yaw(b.pelvis)) || Math.abs(yaw(b.upper.chest)) < 1e-3, 'chest counter-rotates');
+  assert.ok(Math.abs(b.upper.chest[4]) < Math.abs(b.pelvis[4]) + 1e-9, 'shoulders more level than the hips');
+});

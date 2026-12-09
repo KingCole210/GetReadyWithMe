@@ -129,3 +129,13 @@ test('shoes: Barefoot, Heels, Sneakers or Ankle boots, each in its own colours',
     assert.ok(SHOE_CHOICES.includes(r.style));
   }
 });
+
+test('a top: always on, in one of its colours; outfits saved before tops existed still load', () => {
+  const start = normalizeOutfit({}, cfg);
+  assert.deepEqual(start.top, cfg.start.top);
+  const old = normalizeOutfit({ legwear: { style: 'Tights' }, bottom: { style: 'Pleated skirt' } }, cfg);
+  assert.ok(cfg.top.colors.some(c => c.hex === old.top.color));
+  assert.equal(normalizeOutfit({ top: { color: '#123456' } }, cfg).top.color, cfg.start.top.color);
+  const black = cfg.top.colors.find(c => c.name === 'Black').hex;
+  assert.equal(normalizeOutfit({ top: { color: black } }, cfg).top.color, black);
+});

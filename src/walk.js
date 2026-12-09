@@ -32,6 +32,8 @@ export function createSkeleton(body) {
     ball: fromFoot(0.006, 0.02, 0.106), toeAxis: [c, 0, -sn],
     fromFoot, toFoot,
     shoe: null,                          // a shoe's stance and floor contacts (see heelStance)
+    // the upper body: the spine bends at the waist and below the chest; the neck at its base
+    cutY: body.cutY, spine: [0, body.cutY + 0.03, -0.01], chest: [0, 1.27, -0.012], neck: [0, 1.43, -0.006],
   };
   sk.contacts = [
     { p: sk.heel, bone: 2 }, { p: fromFoot(0.004, 0, 0.1), bone: 2 }, { p: sk.toe, bone: 3 },
@@ -123,6 +125,11 @@ export function poseBones(sk, pose, root = null) {
     return [thigh, shin, foot, toes];
   };
   const bones = { pelvis: P, left: side(1, pose.left), right: side(-1, pose.right) };
+  // her shoulders turn against her hips and stay level as the hips sway
+  const twist = -pose.pelvis.yaw * 1.25, level = -pose.pelvis.roll * 0.85;
+  const spine = mul(P, mul(rotAbout(1, twist * 0.5, sk.spine || [0, 1.13, 0]), rotAbout(2, level * 0.6, sk.spine || [0, 1.13, 0])));
+  const chest = mul(spine, mul(rotAbout(1, twist * 0.5, sk.chest || [0, 1.27, 0]), rotAbout(2, level * 0.4, sk.chest || [0, 1.27, 0])));
+  bones.upper = { spine, chest, neck: chest };
   // Keep her standing on the floor: lift or lower everything so the lowest heel or toe touches it.
   let low = Infinity;
   const contacts = sk.shoe ? sk.shoe.contacts : sk.contacts;
@@ -133,6 +140,7 @@ export function poseBones(sk, pose, root = null) {
   if (root) lift = mul(mul([1, 0, 0, root.x, 0, 1, 0, 0, 0, 0, 1, root.z], rotAbout(1, root.yaw, [0, 0, 0])), lift);
   bones.pelvis = mul(lift, P);
   for (const k of ['left', 'right']) bones[k] = bones[k].map(M => mul(lift, M));
+  for (const k of ['spine', 'chest', 'neck']) bones.upper[k] = mul(lift, bones.upper[k]);
   bones.drop = -low;
   return bones;
 }
@@ -228,7 +236,40 @@ export function legCapsules(bones, sk) {
   return out;
 }
 
-export const restBones = () => ({ pelvis: IDENT, left: [IDENT, IDENT, IDENT, IDENT], right: [IDENT, IDENT, IDENT, IDENT], drop: 0 });
+export const restBones = () => ({ pelvis: IDENT, left: [IDENT, IDENT, IDENT, IDENT], right: [IDENT, IDENT, IDENT, IDENT], upper: { spine: IDENT, chest: IDENT, neck: IDENT }, drop: 0 });
+
+// Skin weights for a resting point of the upper body: [pelvis, spine, chest]. At the waist join
+// it's all pelvis, exactly as the lower body is there, so the two move together.
+export function upperWeightsAt(sk, x, y, z, out) {
+  const s = smoothstep(sk.cutY + 0.004, sk.cutY + 0.09, y), c = smoothstep(1.2, 1.31, y);
+  out[0] = 1 - s; out[1] = s * (1 - c); out[2] = s * c;
+  return out;
+}
+
+export function createUpperDeformer(sk, rest) {
+  const n = rest.length / 3, W = new Float32Array(n * 3), w = [0, 0, 0];
+  for (let i = 0; i < n; i++) { upperWeightsAt(sk, rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2], w); W[i * 3] = w[0]; W[i * 3 + 1] = w[1]; W[i * 3 + 2] = w[2]; }
+  return {
+    weights: W,
+    deform(bones, src, dst, nSrc = null, nDst = null) {
+      const P = bones.pelvis, S = bones.upper.spine, C = bones.upper.chest;
+      for (let i = 0; i < n; i++) {
+        const a = W[i * 3], b = W[i * 3 + 1], c = W[i * 3 + 2], x = src[i * 3], y = src[i * 3 + 1], z = src[i * 3 + 2];
+        for (let r = 0; r < 3; r++) {
+          const q = r * 4;
+          const m0 = a * P[q] + b * S[q] + c * C[q], m1 = a * P[q + 1] + b * S[q + 1] + c * C[q + 1];
+          const m2 = a * P[q + 2] + b * S[q + 2] + c * C[q + 2], m3 = a * P[q + 3] + b * S[q + 3] + c * C[q + 3];
+          dst[i * 3 + r] = m0 * x + m1 * y + m2 * z + m3;
+          if (nSrc) nDst[i * 3 + r] = m0 * nSrc[i * 3] + m1 * nSrc[i * 3 + 1] + m2 * nSrc[i * 3 + 2];
+        }
+        if (nSrc) {
+          const l = Math.hypot(nDst[i * 3], nDst[i * 3 + 1], nDst[i * 3 + 2]) || 1;
+          nDst[i * 3] /= l; nDst[i * 3 + 1] /= l; nDst[i * 3 + 2] /= l;
+        }
+      }
+    },
+  };
+}
 
 // A heeled shoe's stance: how far the foot tips down (and the toes bend back flat) so the bottom
 // of her heel sits `heel` metres above the ball of the foot, and the points of the shoe that

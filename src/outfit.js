@@ -44,7 +44,14 @@ export function normalizeOutfit(raw, config) {
     },
     skin: { tone: pick(config.skinTones, skin.tone, config.skinTones[0]) },
     shoes: shoesOf(shoe || start.shoes || {}, config),
+    top: { color: topColor(r.top, start.top, config) },
   };
+}
+function topColor(t, start, config) {
+  const hex = ((config.top && config.top.colors) || []).map(c => c.hex);
+  if (!hex.length) return null;
+  const fallback = start && hex.includes(start.color) ? start.color : hex[0];
+  return t && typeof t === 'object' ? pick(hex, t.color, fallback) : fallback;
 }
 function shoesOf(s, config) {
   const style = pick(SHOE_CHOICES, s.style, 'Barefoot');
@@ -86,6 +93,7 @@ export function randomOutfit(config, rand = Math.random) {
       length: any(LENGTHS),
     },
     skin: { tone: any(config.skinTones) },
+    top: { color: any(config.top.colors).hex },
     shoes: (() => { const style = any(SHOE_CHOICES); const list = config.shoes[style]; return { style, color: list ? any(list).hex : null }; })(),
   }, config);
 }

@@ -36,6 +36,13 @@ export const DEFAULTS = {
   dress: { pleats: 26, lengths: { Short: 0.46, Medium: 0.54, Long: 0.62 } },
   briefsColor: '#26262b',
   shape: { hips: 1, thighs: 1, calves: 1, legLength: 1 },
+  // Her tank top: the colours it comes in
+  top: {
+    colors: [
+      { name: 'White', hex: '#f2efe9' }, { name: 'Black', hex: '#17171a' }, { name: 'Grey', hex: '#9a9a9e' },
+      { name: 'Blush', hex: '#e7b9b4' }, { name: 'Sage', hex: '#a7b49b' }, { name: 'Navy', hex: '#223150' },
+    ],
+  },
   // Shoes: the colours each pair comes in
   shoes: {
     Heels: [
@@ -58,6 +65,7 @@ export const DEFAULTS = {
     bottom: { style: 'Pleated skirt', pattern: 'Navy plaid', color: '#1d2742', length: 'Short' },
     skin: { tone: '#f1d2c0' },
     shoes: { style: 'Heels', color: '#111113' },
+    top: { color: '#f2efe9' },
   },
 };
 
@@ -96,6 +104,7 @@ export function readConfig(raw) {
   const wind = isObj(r.wind) ? r.wind : {};
   const walk = isObj(r.walk) ? r.walk : {};
   const shoes = isObj(r.shoes) ? r.shoes : {};
+  const topC = isObj(r.top) ? r.top : {};
   const dress = isObj(r.dress) ? r.dress : {};
 
   let thicknesses = Array.isArray(tights.thicknesses)
@@ -129,6 +138,7 @@ export function readConfig(raw) {
       legLength: clampNum(shape.legLength, 0.85, 1.15, D.shape.legLength),
     },
     wind: { strength: clampNum(wind.strength, 0, 2, D.wind.strength) },
+    top: { colors: colorList(topC.colors, D.top.colors, goodNamed, 12) },
     shoes: Object.fromEntries(Object.entries(D.shoes).map(([k, list]) => [k, colorList(shoes[k], list, goodNamed, 8)])),
     walk: {
       gait: ['Walk', 'Stroll', 'Catwalk'].includes(walk.gait) ? walk.gait : D.walk.gait,
@@ -138,6 +148,6 @@ export function readConfig(raw) {
   };
   const s = isObj(r.start) ? r.start : {};
   const part = key => ({ ...D.start[key], ...(isObj(s[key]) ? s[key] : {}) });
-  config.start = normalizeOutfit({ legwear: part('legwear'), bottom: part('bottom'), skin: part('skin'), shoes: part('shoes') }, config);
+  config.start = normalizeOutfit({ legwear: part('legwear'), bottom: part('bottom'), skin: part('skin'), shoes: part('shoes'), top: part('top') }, config);
   return config;
 }

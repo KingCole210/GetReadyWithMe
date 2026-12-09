@@ -1,7 +1,7 @@
 // The wardrobe panel: tabs for Legwear, Bottom, Shoes and Skin, with styles, thickness and colours.
 import { LEGWEAR_STYLES, BOTTOM_STYLES, LENGTHS, SHOE_CHOICES, normalizeOutfit } from './outfit.js';
 
-const TABS = [['legwear', 'Legwear'], ['bottom', 'Bottom'], ['shoes', 'Shoes'], ['skin', 'Skin']];
+const TABS = [['top', 'Top'], ['legwear', 'Legwear'], ['bottom', 'Bottom'], ['shoes', 'Shoes'], ['skin', 'Skin']];
 
 // A small woven preview of a plaid for its swatch (a data: URL, so no image files).
 function plaidSwatch(plaid) {
@@ -76,6 +76,12 @@ export function createWardrobe(els, config, outfit, onChange) {
           b.style.backgroundImage = `url(${plaidUrls.get(p.name)})`;
           swatches.push(b);
         }
+      }
+    } else if (tab === 'top') {
+      for (const c of config.top.colors) {
+        const b = button('sw', '', look.top.color === c.hex, () => change({ top: { color: c.hex } }), { 'aria-label': c.name, title: c.name });
+        b.style.background = c.hex;
+        swatches.push(b);
       }
     } else if (tab === 'shoes') {
       const sh = look.shoes;

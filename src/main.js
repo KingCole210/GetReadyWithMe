@@ -6,7 +6,9 @@ import { buildBody } from './body.js';
 import { buildTights, stepTights, pinchTights, moveTightsPinch, releaseTights, setTightsRips, mendTights, liveIndices, tornShade, ladderShade } from './tights.js';
 import { buildBriefs } from './briefs.js';
 import { buildShoes, shoeCovers } from './shoes.js';
-import { createSkeleton, walkPose, poseBones, createDeformer, legCapsules, uncarry, restBones, GAITS, strideTravel, createPace } from './walk.js';
+import { buildUpper } from './upper/index.js';
+import { buildTop } from './top.js';
+import { createUpperDeformer, createSkeleton, walkPose, poseBones, createDeformer, legCapsules, uncarry, restBones, GAITS, strideTravel, createPace } from './walk.js';
 import { buildSkirt, stepSkirt, grabSkirt, moveSkirtGrab, releaseSkirt, hemProfile, skirtMiddle } from './skirt.js';
 import { createRig, cutHidden } from './camera.js';
 import { createGestures } from './gestures.js';
@@ -93,6 +95,19 @@ function start() {
   const binding = new THREE.Mesh(geometry({ ...briefsCut.edge, uvs: null }), makeBindingMaterial(config.briefsColor));
   stage.scene.add(briefs, binding);
 
+  // Her upper body: its own skin, joined to the waist, and her tank top over it.
+  const upper = buildUpper(body, { quality: quality.body.segments < 64 ? 'low' : 'high' });
+  const skinUpper = makeSkinMaterial(outfit.skin.tone, { triplanar: true });
+  const upperMesh = new THREE.Mesh(geometry({ positions: Float32Array.from(upper.positions), normals: Float32Array.from(upper.normals), uvs: null, indices: upper.indices },
+    { rest: [Float32Array.from(upper.positions), 3], restNormal: [Float32Array.from(upper.normals), 3] }), skinUpper);
+  upperMesh.castShadow = true;
+  const topCut = buildTop(upper);
+  const topMat = makeBriefsMaterial(outfit.top.color), topTrimMat = makeBindingMaterial(outfit.top.color);
+  const topMesh = new THREE.Mesh(geometry({ positions: Float32Array.from(topCut.positions), normals: Float32Array.from(topCut.normals), uvs: null, indices: topCut.indices }), topMat);
+  const topTrim = new THREE.Mesh(geometry({ ...topCut.trim, uvs: null }), topTrimMat);
+  topMesh.castShadow = topTrim.castShadow = true;
+  stage.scene.add(upperMesh, topMesh, topTrim);
+
   const tightsTop = 0.99 + (body.cutY - 1.1);
   const tights = buildTights(body, { stretchiness: config.tights.stretchiness, topY: tightsTop, lift: briefsCut.lift });
   const tightsMat = makeTightsMaterial({ color: outfit.legwear.color, denier: outfit.legwear.denier, top: tightsTop, crotch: body.crotchY });
@@ -125,6 +140,11 @@ function start() {
     return { g, restP: Float32Array.from(pos.array), restN: Float32Array.from(nrm.array), def: createDeformer(skeleton, pos.array) };
   };
   const posables = [bodyMesh, briefs, binding, bodice].map(posable);
+  for (const mesh of [upperMesh, topMesh, topTrim]) {
+    const p = posable(mesh);
+    p.def = createUpperDeformer(skeleton, p.restP);
+    posables.push(p);
+  }
 
   // Shoes: each pair is built the first time it's worn, then kept. A pair carries its stance
   // (heels tip her up onto the balls of her feet) and what touches the floor.
@@ -223,7 +243,8 @@ function start() {
   }
   const wearing = () => garment(outfit.bottom.style, outfit.bottom.length) || { cloth: null, mesh: null };
 
-  const rig = createRig({ cutY: body.cutY });
+  const NECK_TOP = 1.47 + (body.cutY - 1.1);       // until her head is built, the camera keeps the neck's end out of view
+  const rig = createRig({ cutY: NECK_TOP, cutRadius: 0.075, frameTop: NECK_TOP + 0.04 });
   const PACE_HALF = config.walk.pace;
   const state = {
     wind: false, time: 0, frameMs: 0, ready: false, grab: null, pinchRest: null,
@@ -274,6 +295,8 @@ function start() {
       bodyIn.needsUpdate = tightsIn.needsUpdate = true;
     }
     skin.color.set(look.skin.tone);
+    skinUpper.color.set(look.skin.tone);
+    topMat.color.set(look.top.color); topTrimMat.color.set(look.top.color);
     saveOutfit(storage, look);
     if (events) events.emit('outfit', look);
   }
@@ -338,9 +361,9 @@ function start() {
   }
   function hitTest(x, y) {
     const shoeMeshes = shoesOn ? shoesOn.meshes.map(m => m.mesh) : [];
-    const targets = [...[...garments.values()].map(g => g.mesh), bodice, tightsMesh, bodyMesh, ...shoeMeshes].filter(m => m.visible);
+    const targets = [...[...garments.values()].map(g => g.mesh), bodice, tightsMesh, bodyMesh, upperMesh, topMesh, topTrim, ...shoeMeshes].filter(m => m.visible);
     const hits = rayAt(x, y).intersectObjects(targets, false);
-    if (!hits.length || hits[0].object === bodyMesh || hits[0].object === bodice || shoeMeshes.includes(hits[0].object)) return null;
+    if (!hits.length || [bodyMesh, bodice, upperMesh, topMesh, topTrim].includes(hits[0].object) || shoeMeshes.includes(hits[0].object)) return null;
     const h = hits[0];
     if (h.object === tightsMesh && posed()) {   // where that spot of the tights is at rest
       const pr = tights.toParticle[h.face.a];
@@ -501,7 +524,7 @@ function start() {
     stage.resize();
     rig.update(dt);
     rig.follow(state.root.x, state.root.z);
-    rig.cutY = body.cutY + (bones.drop || 0);       // she stands taller in heels
+    rig.cutY = NECK_TOP + (bones.drop || 0);        // she stands taller in heels
     rig.apply(stage.camera, stage.aspect);
     stage.follow(stage.camera, state.root);
     addons.frame(dt);
@@ -524,6 +547,7 @@ function start() {
     walking: () => state.walkAmp,
     where: () => ({ ...state.root, gait: state.gait, pacing: state.pacing }),
     addons: () => addons.list(),
+    upper: () => ({ triangles: upper.indices.length / 3, top: topMesh.visible, color: outfit.top.color }),
     shoesOnly() { for (const m of stage.scene.children) if (m.isMesh && !(shoesOn && shoesOn.meshes.some(q => q.mesh === m)) && m.geometry.type !== 'CircleGeometry' && m.geometry.type !== 'PlaneGeometry') m.visible = false; },
     view(y, azimuth, distance, elevation) {          // for screenshots: point the camera
       rig.anim = null; rig.target.y = y; rig.azimuth = azimuth; rig.zoomed = true; rig.distance = distance;

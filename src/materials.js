@@ -185,7 +185,33 @@ function shadeUnderSkirt(shader, { varying = true } = {}) {
     .replace('#include <opaque_fragment>', 'outgoingLight *= underSkirt(vWorld);\n#include <opaque_fragment>');
 }
 
-export function makeSkinMaterial(tone) {
+// Skin on a mesh with no texture coordinates (her upper body): the same pore, tint and
+// roughness maps, projected from three sides in her resting frame and blended by the surface
+// direction, so they stick to the skin as she moves.
+function triplanarSkin(shader, scale) {
+  shader.uniforms.uTriScale = { value: scale };
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute vec3 rest;\nattribute vec3 restNormal;\nvarying vec3 vRestP;\nvarying vec3 vRestN;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRestP = rest; vRestN = restNormal;');
+  const tri = `
+    vec3 triW() { vec3 w = pow(abs(vRestN), vec3(4.0)); return w / (w.x + w.y + w.z); }
+    vec4 tri(sampler2D t) { vec3 w = triW(); return texture2D(t, vRestP.zy * uTriScale) * w.x + texture2D(t, vRestP.xz * uTriScale) * w.y + texture2D(t, vRestP.xy * uTriScale) * w.z; }`;
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform float uTriScale;\nvarying vec3 vRestP;\nvarying vec3 vRestN;' + tri)
+    .replace('#include <map_fragment>', 'diffuseColor *= tri(map);')
+    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * tri(roughnessMap).g;')
+    .replace('#include <normal_fragment_maps>', `
+      {
+        vec3 w = triW();
+        vec3 tnX = texture2D(normalMap, vRestP.zy * uTriScale).xyz * 2.0 - 1.0;
+        vec3 tnY = texture2D(normalMap, vRestP.xz * uTriScale).xyz * 2.0 - 1.0;
+        vec3 tnZ = texture2D(normalMap, vRestP.xy * uTriScale).xyz * 2.0 - 1.0;
+        vec3 d = w.x * vec3(0.0, tnX.y, tnX.x) + w.y * vec3(tnY.x, 0.0, tnY.y) + w.z * vec3(tnZ.x, tnZ.y, 0.0);
+        normal = normalize(normal + (viewMatrix * vec4(d, 0.0)).xyz * normalScale.x * 0.5);   // a detail bump laid on in her own frame
+      }`);
+}
+
+export function makeSkinMaterial(tone, { triplanar = false } = {}) {
   const tex = skinTextures();
   const m = new THREE.MeshPhysicalMaterial({
     color: tone, map: tex.tint, roughnessMap: tex.rough, roughness: 0.56,
@@ -205,7 +231,9 @@ export function makeSkinMaterial(tone) {
     );
     shadeUnderSkirt(shader);
     hideInShoes(shader);
+    if (triplanar) triplanarSkin(shader, 1 / 0.06);
   };
+  if (triplanar) m.customProgramCacheKey = () => 'skin-triplanar';
   return m;
 }
 

@@ -8,10 +8,10 @@ const ELEV_MIN = deg(-8), ELEV_MAX = deg(22), FOV = 26, MIN_DIST = 0.55;
 const HOME_ELEV = deg(4), HOME_TARGET = [0, 0.54, 0];
 const tmp = new Vector3();
 
-// Distance that fits the legs (1.14 m tall, 0.6 m wide) in view at this aspect.
-function homeDistance(aspect) {
+// Distance that fits her (`top` metres tall, 0.6 m wide) in view at this aspect.
+function homeDistance(aspect, top = 1.14) {
   const t = 2 * Math.tan(deg(FOV) / 2);
-  return Math.max(1.14, 0.6 / Math.max(aspect, 0.2)) / t + 0.3;
+  return Math.max(top, 0.6 / Math.max(aspect, 0.2)) / t + 0.3;
 }
 
 export function cutHidden(camera, cutY, cutRadius, cx = 0, cz = 0) {
@@ -23,12 +23,14 @@ export function cutHidden(camera, cutY, cutRadius, cx = 0, cz = 0) {
   return true;
 }
 
-export function createRig({ cutY = 1.10, cutRadius = 0.2 } = {}) {
+// `frameTop`: how tall the framed part of her is (the legs alone: 1.14).
+export function createRig({ cutY = 1.10, cutRadius = 0.2, frameTop = 1.14 } = {}) {
+  const homeTarget = [HOME_TARGET[0], frameTop * (HOME_TARGET[1] / 1.14), HOME_TARGET[2]];
   const rig = {
-    cutY, cutRadius,
+    cutY, cutRadius, frameTop,
     azimuth: 0, elevation: HOME_ELEV,
-    distance: homeDistance(1), maxDistance: homeDistance(1) * 1.3,
-    target: new Vector3(...HOME_TARGET),
+    distance: homeDistance(1, frameTop), maxDistance: homeDistance(1, frameTop) * 1.3,
+    target: new Vector3(...homeTarget),
     zoomed: false, anim: null,
     track: { x: 0, z: 0 },                // where she is standing; the view moves with her
 
@@ -51,13 +53,13 @@ export function createRig({ cutY = 1.10, cutRadius = 0.2 } = {}) {
       const rx = Math.cos(this.azimuth), rz = -Math.sin(this.azimuth);   // screen right on the ground
       this.target.x = clamp(this.target.x - dx * k * rx, -0.35, 0.35);
       this.target.z = clamp(this.target.z - dx * k * rz, -0.35, 0.35);
-      this.target.y = clamp(this.target.y + dy * k, 0.12, 1.0);
+      this.target.y = clamp(this.target.y + dy * k, 0.12, this.frameTop * 0.88);
     },
     setView(name) {
       const az = name === 'side' ? Math.PI / 2 : 0;
       let d = az - this.azimuth;
       d = ((d + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;   // shortest way round
-      this.anim = { azimuth: this.azimuth + d, elevation: HOME_ELEV, target: new Vector3(...HOME_TARGET), home: true };
+      this.anim = { azimuth: this.azimuth + d, elevation: HOME_ELEV, target: new Vector3(...homeTarget), home: true };
     },
     update(dt) {
       if (!this.anim) return false;
@@ -72,11 +74,11 @@ export function createRig({ cutY = 1.10, cutRadius = 0.2 } = {}) {
       }
       return true;
     },
-    home: homeDistance(1),
+    home: homeDistance(1, frameTop),
 
     apply(camera, aspect) {
       camera.fov = FOV; camera.aspect = aspect; camera.near = 0.05; camera.far = 40;
-      this.home = homeDistance(aspect);
+      this.home = homeDistance(aspect, this.frameTop);
       this.maxDistance = this.home * 1.3;
       if (!this.zoomed && !this.anim) this.distance = this.home;
       this.elevation = clamp(this.elevation, ELEV_MIN, ELEV_MAX);
